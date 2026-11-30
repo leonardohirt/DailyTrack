@@ -24,14 +24,6 @@ import { calculateStreak } from './src/utils/streak';
 import { searchPublicMusics, PublicMusicResult } from './src/services/musicApi';
 import { NotificationService } from './src/services/notificationService';
 
-/**
- * PALETA EDITORIAL AUTÊNTICA (Inspirada no ícone, revistas de música e apps de curadoria pessoal)
- * - Fundo: preto fosco quente (#0c0a0d / #141116)
- * - Linhas e divisores estruturais: cinza neutro escuro (#252028)
- * - Primária / Assinatura: Vermelho Carmim Editorial (#d93845)
- * - Superfícies secundárias: (#1a161e)
- * - Tipografia: Branco leite (#f7f5f8), Neutro secundário (#9e96a3), Legendas (#6b6370)
- */
 const PALETTE = {
   bg: '#0c0a0d',
   surface: '#141116',
@@ -48,7 +40,6 @@ const PALETTE = {
 
 const MOODS = ['Feliz', 'Eufórico', 'Reflexivo', 'Nostálgico', 'Triste', 'Relaxado'] as const;
 
-// Mapeamento de humor para ícones lineares sutis (sem depender de emojis como UI)
 const MOOD_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   Feliz: 'sunny-outline',
   Eufórico: 'flash-outline',
@@ -71,20 +62,22 @@ export default function App() {
   const [musicModalVisible, setMusicModalVisible] = useState(false);
   const [profileModalVisible, setProfileModalVisible] = useState(false);
 
-  // Formulário de Registro
+  // Formulário de Registro Diário
   const [selectedMusicId, setSelectedMusicId] = useState<string>('');
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [selectedMood, setSelectedMood] = useState<typeof MOODS[number]>('Reflexivo');
   const [comment, setComment] = useState<string>('');
 
-  // Formulário de Música e Busca Pública
+  // Busca Online na API Pública
+  const [apiSearchQuery, setApiSearchQuery] = useState('');
+  const [apiSearchResults, setApiSearchResults] = useState<PublicMusicResult[]>([]);
+  const [isSearchingApi, setIsSearchingApi] = useState(false);
+
+  // Formulário Manual de Música (caso queira digitar)
   const [musicTitle, setMusicTitle] = useState('');
   const [musicArtist, setMusicArtist] = useState('');
   const [musicGenre, setMusicGenre] = useState('');
   const [musicCover, setMusicCover] = useState('');
-  const [apiSearchQuery, setApiSearchQuery] = useState('');
-  const [apiSearchResults, setApiSearchResults] = useState<PublicMusicResult[]>([]);
-  const [isSearchingApi, setIsSearchingApi] = useState(false);
 
   // Perfil
   const [profileName, setProfileName] = useState('');
@@ -159,12 +152,31 @@ export default function App() {
     }
   };
 
-  const handleSelectApiMusic = (item: PublicMusicResult) => {
-    setMusicTitle(item.titulo);
-    setMusicArtist(item.artista);
-    setMusicGenre(item.genero);
-    setMusicCover(item.capa_url);
-    setApiSearchResults([]);
+  // Cadastrar e vincular imediatamente ao formulário de registro
+  const handleSelectApiMusic = async (item: PublicMusicResult) => {
+    try {
+      const created = await DataService.createMusic({
+        titulo: item.titulo,
+        artista: item.artista,
+        genero: item.genero,
+        capa_url: item.capa_url,
+      });
+
+      const updatedMusics = await DataService.getMusics();
+      setMusics(updatedMusics);
+      setSelectedMusicId(created.id);
+      setApiSearchQuery('');
+      setApiSearchResults([]);
+      setMusicModalVisible(false);
+
+      // Abre automaticamente o modal de registrar o dia com a música recém-adicionada
+      if (!editingRecord) {
+        setSelectedDate(todayStr);
+        setRecordModalVisible(true);
+      }
+    } catch (e: any) {
+      Alert.alert('Atenção', e.message || 'Erro ao processar música.');
+    }
   };
 
   const handleOpenNewRecord = () => {
@@ -187,14 +199,8 @@ export default function App() {
     }
 
     if (musics.length === 0) {
-      Alert.alert(
-        'Nenhuma Música Cadastrada',
-        'Pesquise uma música ou cadastre uma faixa no catálogo antes de criar o seu registro de hoje.',
-        [
-          { text: 'Voltar', style: 'cancel' },
-          { text: 'Buscar Música', onPress: () => setMusicModalVisible(true) },
-        ]
-      );
+      // Se não há música cadastrada, abre direto a busca online
+      setMusicModalVisible(true);
       return;
     }
 
@@ -254,6 +260,7 @@ export default function App() {
 
       setRecordModalVisible(false);
       await loadData();
+      Alert.alert('Música do Dia Registrada!', 'Sua entrada foi salva com sucesso no Diário e no Mural Visual.');
     } catch (e: any) {
       Alert.alert('Erro ao Salvar', e.message || 'Não foi possível salvar o registro.');
     }
@@ -277,7 +284,7 @@ export default function App() {
     );
   };
 
-  const handleSaveMusic = async () => {
+  const handleSaveManualMusic = async () => {
     if (!musicTitle.trim()) {
       Alert.alert('Campo Obrigatório', 'Informe o título da faixa.');
       return;
@@ -299,11 +306,11 @@ export default function App() {
       setMusicArtist('');
       setMusicGenre('');
       setMusicCover('');
-      setApiSearchQuery('');
-      setApiSearchResults([]);
-      setMusicModalVisible(false);
-      await loadData();
+      const updatedMusics = await DataService.getMusics();
+      setMusics(updatedMusics);
       setSelectedMusicId(created.id);
+      setMusicModalVisible(false);
+      setRecordModalVisible(true);
     } catch (e: any) {
       Alert.alert('Erro ao Cadastrar', e.message || 'Falha ao salvar faixa.');
     }
@@ -373,7 +380,6 @@ export default function App() {
     );
   });
 
-  // Formatação legível de data (ex: 29 de novembro)
   const formatDisplayDate = (isoDate: string) => {
     const parts = isoDate.split('-');
     if (parts.length !== 3) return isoDate;
@@ -387,18 +393,18 @@ export default function App() {
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor={PALETTE.bg} />
 
-      {/* CABEÇALHO EDITORIAL: Limpo, hierárquico e sem enfeites desnecessários */}
+      {/* CABEÇALHO EDITORIAL */}
       <View style={styles.header}>
         <View style={styles.headerMeta}>
           <Text style={styles.brandTitle}>DailyTrack</Text>
           <Text style={styles.brandSubtitle}>
-            {hasRegisteredToday ? 'Registro de hoje salvo' : 'Pendente para hoje'}
+            {hasRegisteredToday ? 'Música de hoje registrada' : 'Nenhuma música registrada hoje'}
           </Text>
         </View>
 
-        {/* METRICA DE STREAK: Design tipográfico focado no número */}
+        {/* METRICA DE STREAK */}
         <View style={styles.streakIndicator}>
-          <View style={styles.streakDot} />
+          <View style={[styles.streakDot, hasRegisteredToday && { backgroundColor: '#10b981' }]} />
           <View>
             <Text style={styles.streakValue}>{streak.currentStreak}d</Text>
             <Text style={styles.streakSub}>seq. atual</Text>
@@ -409,7 +415,7 @@ export default function App() {
       {/* ABA 1: DIÁRIO (FEED) */}
       {currentTab === 'feed' && (
         <View style={styles.tabContent}>
-          {/* BARRA DE PESQUISA INTEGRADA */}
+          {/* BARRA DE PESQUISA */}
           <View style={styles.searchContainer}>
             <Ionicons name="search" size={16} color={PALETTE.textMuted} />
             <TextInput
@@ -426,7 +432,7 @@ export default function App() {
             ) : null}
           </View>
 
-          {/* FILTRO SUTIL DE GÊNEROS (quando existirem) */}
+          {/* FILTRO DE GÊNEROS */}
           {availableGenres.length > 0 && (
             <View style={styles.genresRow}>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.genresContent}>
@@ -457,7 +463,7 @@ export default function App() {
             </View>
           )}
 
-          {/* FEED COM LAYOUT EDITORIAL (Menos cara de card flutuante, mais lista autoral) */}
+          {/* FEED */}
           <FlatList
             data={filteredRecords}
             keyExtractor={item => item.id}
@@ -466,27 +472,26 @@ export default function App() {
               <View style={styles.emptyFeed}>
                 <Ionicons name="disc-outline" size={38} color={PALETTE.textMuted} />
                 <Text style={styles.emptyTitle}>
-                  {searchQuery || selectedGenres.length > 0 ? 'Nenhuma entrada encontrada' : 'O diário está vazio'}
+                  {searchQuery || selectedGenres.length > 0 ? 'Nenhuma entrada encontrada' : 'Nenhuma música registrada ainda'}
                 </Text>
                 <Text style={styles.emptyDesc}>
                   {searchQuery || selectedGenres.length > 0
                     ? 'Tente ajustar os filtros ou redefinir a busca.'
-                    : 'Pesquise uma faixa online ou adicione manualmente para começar a registrar sua escuta.'}
+                    : 'Pesquise uma música online e registre o seu dia para começar o seu histórico.'}
                 </Text>
                 {!searchQuery && selectedGenres.length === 0 && (
                   <TouchableOpacity
                     style={styles.actionButtonPrimary}
-                    onPress={() => setMusicModalVisible(true)}
+                    onPress={handleOpenNewRecord}
                   >
                     <Ionicons name="add" size={18} color="#fff" />
-                    <Text style={styles.actionButtonPrimaryText}>Buscar primeira música</Text>
+                    <Text style={styles.actionButtonPrimaryText}>Registrar música de hoje</Text>
                   </TouchableOpacity>
                 )}
               </View>
             }
             renderItem={({ item }) => (
               <View style={styles.feedEntry}>
-                {/* Capa em proporção precisa de vinil */}
                 <Image
                   source={{ uri: item.musica?.capa_url || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80' }}
                   style={styles.coverThumbnail}
@@ -506,7 +511,7 @@ export default function App() {
                   </View>
 
                   <Text style={styles.trackTitle} numberOfLines={1}>
-                    {item.musica?.titulo}
+                    {item.musica?.titulo || 'Música sem título'}
                   </Text>
                   <Text style={styles.trackArtist} numberOfLines={1}>
                     {item.musica?.artista} {item.musica?.genero ? `— ${item.musica.genero}` : ''}
@@ -518,7 +523,6 @@ export default function App() {
                     </Text>
                   ) : null}
 
-                  {/* Ações discretas no rodapé da entrada */}
                   <View style={styles.entryActions}>
                     <TouchableOpacity
                       style={styles.textAction}
@@ -558,8 +562,10 @@ export default function App() {
       {currentTab === 'mural' && (
         <View style={styles.tabContent}>
           <View style={styles.subHeader}>
-            <Text style={styles.subHeaderTitle}>Linha Visual</Text>
-            <Text style={styles.subHeaderDesc}>Uma capa por dia arquivada cronologicamente</Text>
+            <Text style={styles.subHeaderTitle}>Mural Visual</Text>
+            <Text style={styles.subHeaderDesc}>
+              {records.length} {records.length === 1 ? 'capa diária registrada' : 'capas diárias registradas'}
+            </Text>
           </View>
 
           <FlatList
@@ -570,8 +576,14 @@ export default function App() {
             ListEmptyComponent={
               <View style={styles.emptyFeed}>
                 <Ionicons name="grid-outline" size={32} color={PALETTE.textMuted} />
-                <Text style={styles.emptyTitle}>Nenhuma capa no arquivo</Text>
-                <Text style={styles.emptyDesc}>Conforme você registrar suas músicas diárias, sua parede sonora será construída aqui.</Text>
+                <Text style={styles.emptyTitle}>O mural está vazio</Text>
+                <Text style={styles.emptyDesc}>Assim que você registrar sua primeira música do dia, a capa do álbum aparecerá aqui.</Text>
+                <TouchableOpacity
+                  style={[styles.actionButtonPrimary, { marginTop: 16 }]}
+                  onPress={handleOpenNewRecord}
+                >
+                  <Text style={styles.actionButtonPrimaryText}>Registrar música do dia</Text>
+                </TouchableOpacity>
               </View>
             }
             renderItem={({ item }) => (
@@ -594,7 +606,7 @@ export default function App() {
         </View>
       )}
 
-      {/* ABA 3: PERFIL E AJUSTES */}
+      {/* ABA 3: PERFIL */}
       {currentTab === 'profile' && (
         <ScrollView style={styles.tabContent} contentContainerStyle={styles.profileContainer}>
           <View style={styles.profileIdentity}>
@@ -615,7 +627,6 @@ export default function App() {
             </TouchableOpacity>
           </View>
 
-          {/* RESUMO ESTATÍSTICO DIÁRIO */}
           <View style={styles.statsPanel}>
             <View style={styles.statMetric}>
               <Text style={styles.statNumber}>{streak.totalDays}</Text>
@@ -633,7 +644,6 @@ export default function App() {
             </View>
           </View>
 
-          {/* CONFIGURAÇÃO DE LEMBRETE */}
           <View style={styles.preferenceRow}>
             <View style={styles.preferenceTextGroup}>
               <Text style={styles.preferenceLabel}>Lembrete noturno</Text>
@@ -647,7 +657,6 @@ export default function App() {
             </TouchableOpacity>
           </View>
 
-          {/* ACESSO AO CATÁLOGO COMPLETO */}
           <View style={styles.catalogSection}>
             <Text style={styles.catalogTitle}>Catálogo Musical</Text>
             <Text style={styles.catalogDesc}>
@@ -658,13 +667,13 @@ export default function App() {
               onPress={() => setMusicModalVisible(true)}
             >
               <Ionicons name="search" size={15} color={PALETTE.cream} />
-              <Text style={styles.catalogAddButtonText}>Pesquisar e cadastrar faixas online</Text>
+              <Text style={styles.catalogAddButtonText}>Buscar faixas online na API</Text>
             </TouchableOpacity>
           </View>
         </ScrollView>
       )}
 
-      {/* BOTÃO DE AÇÃO PRINCIPAL (Fixo inferior, discreto com texto + ícone) */}
+      {/* BOTÃO FIXO DE NOVO REGISTRO */}
       {currentTab === 'feed' && (
         <TouchableOpacity
           style={styles.floatingAction}
@@ -676,7 +685,7 @@ export default function App() {
         </TouchableOpacity>
       )}
 
-      {/* NAVEGAÇÃO INFERIOR: Barra sóbria de 3 abas */}
+      {/* NAVEGAÇÃO INFERIOR */}
       <View style={styles.tabBar}>
         <TouchableOpacity style={styles.tabBarItem} onPress={() => setCurrentTab('feed')}>
           <Ionicons
@@ -712,7 +721,7 @@ export default function App() {
         </TouchableOpacity>
       </View>
 
-      {/* MODAL: NOVO REGISTRO / EDIÇÃO */}
+      {/* MODAL: REGISTRAR DIA */}
       <Modal visible={recordModalVisible} animationType="slide" transparent>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -729,7 +738,7 @@ export default function App() {
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 20 }}>
-              <Text style={styles.fieldLabel}>Data</Text>
+              <Text style={styles.fieldLabel}>Data do Registro (AAAA-MM-DD)</Text>
               <TextInput
                 style={styles.inputField}
                 value={selectedDate}
@@ -739,9 +748,9 @@ export default function App() {
               />
 
               <View style={styles.fieldLabelRow}>
-                <Text style={styles.fieldLabel}>Música Selecionada</Text>
+                <Text style={styles.fieldLabel}>Faixa Escolhida</Text>
                 <TouchableOpacity onPress={() => setMusicModalVisible(true)}>
-                  <Text style={styles.fieldLink}>+ Buscar online</Text>
+                  <Text style={styles.fieldLink}>+ Buscar outra online</Text>
                 </TouchableOpacity>
               </View>
 
@@ -791,12 +800,12 @@ export default function App() {
                 })}
               </View>
 
-              <Text style={styles.fieldLabel}>Anotação Pessoal (Opcional)</Text>
+              <Text style={styles.fieldLabel}>Comentário / Reflexão (Opcional)</Text>
               <TextInput
                 style={[styles.inputField, styles.inputFieldMultiline]}
                 value={comment}
                 onChangeText={setComment}
-                placeholder="O que essa música despertou no seu dia?"
+                placeholder="Por que essa faixa marcou seu dia hoje?"
                 placeholderTextColor={PALETTE.textMuted}
                 multiline
                 numberOfLines={3}
@@ -812,7 +821,7 @@ export default function App() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* MODAL: BUSCA ONLINE VIA API PÚBLICA */}
+      {/* MODAL: BUSCA ONLINE DE MÚSICA NA API */}
       <Modal visible={musicModalVisible} animationType="slide" transparent>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -820,18 +829,19 @@ export default function App() {
         >
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalHeading}>Buscar Faixa Online</Text>
+              <Text style={styles.modalHeading}>Buscar Música Online (API)</Text>
               <TouchableOpacity onPress={() => setMusicModalVisible(false)}>
                 <Ionicons name="close" size={20} color={PALETTE.textSecondary} />
               </TouchableOpacity>
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
+              <Text style={styles.fieldLabel}>Digite o nome da música ou artista:</Text>
               <View style={styles.apiSearchField}>
                 <Ionicons name="search" size={16} color={PALETTE.textMuted} />
                 <TextInput
                   style={styles.apiSearchInput}
-                  placeholder="Nome da música ou artista..."
+                  placeholder="Ex: Coldplay, Matuê, Henrique e Juliano..."
                   placeholderTextColor={PALETTE.textMuted}
                   value={apiSearchQuery}
                   onChangeText={handleSearchMusicApi}
@@ -842,7 +852,7 @@ export default function App() {
 
               {apiSearchResults.length > 0 && (
                 <View style={styles.apiResultContainer}>
-                  <Text style={styles.apiResultNotice}>Resultados encontrados:</Text>
+                  <Text style={styles.apiResultNotice}>Toque para selecionar e registrar:</Text>
                   {apiSearchResults.map((res, idx) => (
                     <TouchableOpacity
                       key={idx}
@@ -854,50 +864,44 @@ export default function App() {
                         <Text style={styles.apiResultSong} numberOfLines={1}>{res.titulo}</Text>
                         <Text style={styles.apiResultMeta} numberOfLines={1}>{res.artista} • {res.genero}</Text>
                       </View>
-                      <Text style={styles.apiSelectBadge}>Usar</Text>
+                      <Text style={styles.apiSelectBadge}>Selecionar</Text>
                     </TouchableOpacity>
                   ))}
                 </View>
               )}
 
-              <Text style={[styles.fieldLabel, { marginTop: 18 }]}>Título da Faixa *</Text>
+              <Text style={[styles.fieldLabel, { marginTop: 20 }]}>Ou cadastre manualmente:</Text>
               <TextInput
                 style={styles.inputField}
                 value={musicTitle}
                 onChangeText={setMusicTitle}
-                placeholder="Ex: Paranoid Android"
+                placeholder="Título da música *"
                 placeholderTextColor={PALETTE.textMuted}
               />
-
-              <Text style={styles.fieldLabel}>Artista ou Banda *</Text>
               <TextInput
-                style={styles.inputField}
+                style={[styles.inputField, { marginTop: 8 }]}
                 value={musicArtist}
                 onChangeText={setMusicArtist}
-                placeholder="Ex: Radiohead"
+                placeholder="Artista / Banda *"
                 placeholderTextColor={PALETTE.textMuted}
               />
-
-              <Text style={styles.fieldLabel}>Gênero</Text>
               <TextInput
-                style={styles.inputField}
+                style={[styles.inputField, { marginTop: 8 }]}
                 value={musicGenre}
                 onChangeText={setMusicGenre}
-                placeholder="Ex: Alternative Rock"
+                placeholder="Gênero (opcional)"
                 placeholderTextColor={PALETTE.textMuted}
               />
-
-              <Text style={styles.fieldLabel}>URL da Capa do Álbum</Text>
               <TextInput
-                style={styles.inputField}
+                style={[styles.inputField, { marginTop: 8 }]}
                 value={musicCover}
                 onChangeText={setMusicCover}
-                placeholder="https://..."
+                placeholder="URL da Capa (opcional)"
                 placeholderTextColor={PALETTE.textMuted}
               />
 
-              <TouchableOpacity style={styles.buttonSubmit} onPress={handleSaveMusic}>
-                <Text style={styles.buttonSubmitText}>Adicionar ao catálogo</Text>
+              <TouchableOpacity style={[styles.buttonSubmit, { marginTop: 14 }]} onPress={handleSaveManualMusic}>
+                <Text style={styles.buttonSubmitText}>Salvar música manual</Text>
               </TouchableOpacity>
             </ScrollView>
           </View>
@@ -994,7 +998,7 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: PALETTE.primary,
+    backgroundColor: PALETTE.accentStreak,
   },
   streakValue: {
     fontSize: 13,
