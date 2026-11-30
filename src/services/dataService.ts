@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { SafeStorage } from './storage';
 import { DailyRecord, Music, User } from '../types';
 import { supabase, isSupabaseConfigured } from './supabase';
 
@@ -10,8 +10,8 @@ const STORAGE_KEYS = {
 
 // Dados padrão iniciais (Seed)
 const INITIAL_USER: User = {
-  id: 'usr_default_01',
-  nome: 'Leonardo Hirt',
+  id: 'b007e197-ed43-4128-b923-f86395207654',
+  nome: 'Leonardo Hirt Moraes',
   email: 'leonardo@diariomusical.app',
 };
 
@@ -46,7 +46,6 @@ const INITIAL_MUSICS: Music[] = [
   },
 ];
 
-// Gera registros para os últimos 5 dias para demonstrar o streak ativo
 const generateInitialRecords = (): DailyRecord[] => {
   const records: DailyRecord[] = [];
   const now = new Date();
@@ -88,14 +87,14 @@ export class DataService {
         const { data, error } = await supabase.from('users').select('*').limit(1).maybeSingle();
         if (data && !error) return data;
       } catch (e) {
-        console.warn('Erro ao carregar usuário no Supabase, usando local:', e);
+        console.warn('Erro ao carregar usuário no Supabase:', e);
       }
     }
 
-    const local = await AsyncStorage.getItem(STORAGE_KEYS.USER);
+    const local = await SafeStorage.getItem(STORAGE_KEYS.USER);
     if (local) return JSON.parse(local);
 
-    await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(INITIAL_USER));
+    await SafeStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(INITIAL_USER));
     return INITIAL_USER;
   }
 
@@ -112,7 +111,7 @@ export class DataService {
         console.warn('Erro ao salvar usuário no Supabase:', e);
       }
     }
-    await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
+    await SafeStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
     return user;
   }
 
@@ -129,10 +128,10 @@ export class DataService {
       }
     }
 
-    const local = await AsyncStorage.getItem(STORAGE_KEYS.MUSICS);
+    const local = await SafeStorage.getItem(STORAGE_KEYS.MUSICS);
     if (local) return JSON.parse(local);
 
-    await AsyncStorage.setItem(STORAGE_KEYS.MUSICS, JSON.stringify(INITIAL_MUSICS));
+    await SafeStorage.setItem(STORAGE_KEYS.MUSICS, JSON.stringify(INITIAL_MUSICS));
     return INITIAL_MUSICS;
   }
 
@@ -140,12 +139,6 @@ export class DataService {
    * Salva uma nova música
    */
   static async createMusic(music: Omit<Music, 'id'>): Promise<Music> {
-    const newMusic: Music = {
-      ...music,
-      id: `msc_${Date.now()}`,
-      created_at: new Date().toISOString(),
-    };
-
     if (isSupabaseConfigured()) {
       try {
         const { data, error } = await supabase.from('musics').insert(music).select().single();
@@ -156,9 +149,15 @@ export class DataService {
       }
     }
 
+    const newMusic: Music = {
+      ...music,
+      id: `msc_${Date.now()}`,
+      created_at: new Date().toISOString(),
+    };
+
     const musics = await this.getMusics();
     const updated = [newMusic, ...musics];
-    await AsyncStorage.setItem(STORAGE_KEYS.MUSICS, JSON.stringify(updated));
+    await SafeStorage.setItem(STORAGE_KEYS.MUSICS, JSON.stringify(updated));
     return newMusic;
   }
 
@@ -178,11 +177,11 @@ export class DataService {
       }
     }
 
-    const local = await AsyncStorage.getItem(STORAGE_KEYS.RECORDS);
+    const local = await SafeStorage.getItem(STORAGE_KEYS.RECORDS);
     if (local) return JSON.parse(local);
 
     const initial = generateInitialRecords();
-    await AsyncStorage.setItem(STORAGE_KEYS.RECORDS, JSON.stringify(initial));
+    await SafeStorage.setItem(STORAGE_KEYS.RECORDS, JSON.stringify(initial));
     return initial;
   }
 
@@ -208,25 +207,18 @@ export class DataService {
     const musicItem = musics.find(m => m.id === recordData.musica_id);
     const user = await this.getCurrentUser();
 
-    const recordToSave: DailyRecord = {
-      ...recordData,
-      id: recordData.id || `rec_${Date.now()}`,
-      musica: musicItem,
-      usuario: user,
-      created_at: recordData.created_at || new Date().toISOString(),
-    };
-
     if (isSupabaseConfigured()) {
       try {
+        const isUuid = recordData.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(recordData.id);
         const { data, error } = await supabase
           .from('records')
           .upsert({
-            id: recordToSave.id.startsWith('rec_') ? undefined : recordToSave.id,
-            usuario_id: recordToSave.usuario_id,
-            musica_id: recordToSave.musica_id,
-            data: recordToSave.data,
-            humor: recordToSave.humor,
-            comentario: recordToSave.comentario,
+            ...(isUuid ? { id: recordData.id } : {}),
+            usuario_id: user.id,
+            musica_id: recordData.musica_id,
+            data: recordData.data,
+            humor: recordData.humor,
+            comentario: recordData.comentario,
           })
           .select('*, musica:musics(*)')
           .single();
@@ -238,6 +230,14 @@ export class DataService {
       }
     }
 
+    const recordToSave: DailyRecord = {
+      ...recordData,
+      id: recordData.id || `rec_${Date.now()}`,
+      musica: musicItem,
+      usuario: user,
+      created_at: recordData.created_at || new Date().toISOString(),
+    };
+
     let updated: DailyRecord[];
     if (recordData.id) {
       updated = records.map(r => (r.id === recordData.id ? recordToSave : r));
@@ -245,9 +245,8 @@ export class DataService {
       updated = [recordToSave, ...records];
     }
 
-    // Ordena decrescente por data
     updated.sort((a, b) => (b.data > a.data ? 1 : -1));
-    await AsyncStorage.setItem(STORAGE_KEYS.RECORDS, JSON.stringify(updated));
+    await SafeStorage.setItem(STORAGE_KEYS.RECORDS, JSON.stringify(updated));
     return recordToSave;
   }
 
@@ -265,6 +264,6 @@ export class DataService {
 
     const records = await this.getRecords();
     const filtered = records.filter(r => r.id !== recordId);
-    await AsyncStorage.setItem(STORAGE_KEYS.RECORDS, JSON.stringify(filtered));
+    await SafeStorage.setItem(STORAGE_KEYS.RECORDS, JSON.stringify(filtered));
   }
 }
