@@ -14,15 +14,17 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
+  Share,
+  ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { DataService } from './src/services/dataService';
 import { DailyRecord, Music, User } from './src/types';
 import { calculateStreak } from './src/utils/streak';
+import { searchPublicMusics, PublicMusicResult } from './src/services/musicApi';
+import { NotificationService } from './src/services/notificationService';
 
 // PALETA DE CORES INSPIRADA NO ÍCONE DO DAILYTRACK
-// Fundo Dark: #0d090d / #181118 | Destaque / Ação: #e63946 / #ff4d5a (Vermelho Coral do Calendário)
-// Contraste Suave: #fdf0ed / #f8d7da (Creme / Rosa Claro) | Borda / Cards: #241924 / #322132
 const THEME = {
   bg: '#0e0b10',
   surface: '#1c1520',
@@ -30,7 +32,7 @@ const THEME = {
   border: '#38283f',
   primary: '#e63946',
   primaryHover: '#ff4d5a',
-  primaryGlow: 'rgba(230, 57, 70, 0.18)',
+  primaryGlow: 'rgba(230, 57, 70, 0.20)',
   accentCream: '#fcf4ec',
   textMain: '#ffffff',
   textMuted: '#a89aa8',
@@ -67,32 +69,39 @@ export default function App() {
   const [selectedMood, setSelectedMood] = useState<typeof MOODS[number]>('Feliz');
   const [comment, setComment] = useState<string>('');
 
-  // Formulário de Música
+  // Formulário de Música e Busca Pública
   const [musicTitle, setMusicTitle] = useState('');
   const [musicArtist, setMusicArtist] = useState('');
   const [musicGenre, setMusicGenre] = useState('');
   const [musicCover, setMusicCover] = useState('');
+  const [apiSearchQuery, setApiSearchQuery] = useState('');
+  const [apiSearchResults, setApiSearchResults] = useState<PublicMusicResult[]>([]);
+  const [isSearchingApi, setIsSearchingApi] = useState(false);
 
   // Formulário de Perfil (Edição)
   const [profileName, setProfileName] = useState('');
   const [profileEmail, setProfileEmail] = useState('');
+  const [isReminderOn, setIsReminderOn] = useState(false);
 
-  // Busca e Filtros
+  // Busca Geral e Filtro Combinatório por Múltiplos Gêneros
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
 
   const loadData = async () => {
     try {
       setLoading(true);
-      const [u, m, r] = await Promise.all([
+      const [u, m, r, rem] = await Promise.all([
         DataService.getCurrentUser(),
         DataService.getMusics(),
         DataService.getRecords(),
+        NotificationService.isReminderEnabled(),
       ]);
       setCurrentUser(u);
       setProfileName(u?.nome || '');
       setProfileEmail(u?.email || '');
       setMusics(m);
       setRecords(r);
+      setIsReminderOn(rem);
       if (m.length > 0 && !selectedMusicId) {
         setSelectedMusicId(m[0].id);
       }
@@ -110,6 +119,47 @@ export default function App() {
   const streak = calculateStreak(records);
   const todayStr = new Date().toISOString().split('T')[0];
   const hasRegisteredToday = records.some(r => r.data === todayStr);
+
+  // Extrair lista de gêneros existentes únicos para os filtros combinatórios
+  const availableGenres = Array.from(
+    new Set(
+      records
+        .map(r => r.musica?.genero)
+        .filter((g): g is string => Boolean(g && g.trim().length > 0))
+    )
+  );
+
+  const toggleGenreFilter = (genre: string) => {
+    if (selectedGenres.includes(genre)) {
+      setSelectedGenres(selectedGenres.filter(g => g !== genre));
+    } else {
+      setSelectedGenres([...selectedGenres, genre]);
+    }
+  };
+
+  // Buscar música via API Pública em tempo real
+  const handleSearchMusicApi = async (query: string) => {
+    setApiSearchQuery(query);
+    if (!query.trim() || query.length < 2) {
+      setApiSearchResults([]);
+      return;
+    }
+    setIsSearchingApi(true);
+    try {
+      const results = await searchPublicMusics(query);
+      setApiSearchResults(results);
+    } finally {
+      setIsSearchingApi(false);
+    }
+  };
+
+  const handleSelectApiMusic = (item: PublicMusicResult) => {
+    setMusicTitle(item.titulo);
+    setMusicArtist(item.artista);
+    setMusicGenre(item.genero);
+    setMusicCover(item.capa_url);
+    setApiSearchResults([]);
+  };
 
   // Abertura para novo registro com verificação prévia
   const handleOpenNewRecord = () => {
@@ -239,13 +289,15 @@ export default function App() {
         titulo: musicTitle.trim(),
         artista: musicArtist.trim(),
         genero: musicGenre.trim() || 'Geral',
-        capa_url: musicCover.trim() || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=500&auto=format&fit=crop&q=60',
+        capa_url: musicCover.trim() || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80',
       });
 
       setMusicTitle('');
       setMusicArtist('');
       setMusicGenre('');
       setMusicCover('');
+      setApiSearchQuery('');
+      setApiSearchResults([]);
       setMusicModalVisible(false);
       await loadData();
       setSelectedMusicId(created.id);
@@ -253,6 +305,33 @@ export default function App() {
     } catch (e: any) {
       Alert.alert('Erro ao Salvar Música', e.message || 'Falha ao cadastrar música.');
     }
+  };
+
+  // Compartilhamento do Card do Dia (Instagram Stories / Redes Sociais)
+  const handleShareRecord = async (record: DailyRecord) => {
+    try {
+      const emoji = MOOD_EMOJIS[record.humor] || '🎵';
+      const commentPart = record.comentario ? `\n"${record.comentario}"` : '';
+      const message = `🎵 Minha Música do Dia no DailyTrack!\n\n` +
+        `📀 ${record.musica?.titulo} — ${record.musica?.artista}\n` +
+        `Mood: ${emoji} ${record.humor}\n` +
+        `📅 Data: ${record.data}\n` +
+        `🔥 Streak ativo: ${streak.currentStreak} dias consecutivos!${commentPart}\n\n` +
+        `#DailyTrack #MusicaDoDia #MusicDiary`;
+
+      await Share.share({
+        message,
+        title: `DailyTrack: ${record.musica?.titulo}`,
+      });
+    } catch (error: any) {
+      Alert.alert('Compartilhamento', error.message || 'Não foi possível compartilhar.');
+    }
+  };
+
+  // Alternar Notificação Diária
+  const handleToggleReminder = async () => {
+    const updated = await NotificationService.toggleReminder();
+    setIsReminderOn(updated);
   };
 
   // Salvar Edição de Perfil com validação de email
@@ -283,8 +362,17 @@ export default function App() {
     }
   };
 
-  // Filtro de registros
+  // Filtro combinatório: busca por texto + múltiplos gêneros simultâneos
   const filteredRecords = records.filter(r => {
+    // 1. Filtro por múltiplos gêneros selecionados
+    if (selectedGenres.length > 0) {
+      const musicGenre = r.musica?.genero || '';
+      if (!selectedGenres.includes(musicGenre)) {
+        return false;
+      }
+    }
+
+    // 2. Filtro por texto
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     const titleMatch = r.musica?.titulo.toLowerCase().includes(q);
@@ -338,6 +426,42 @@ export default function App() {
             ) : null}
           </View>
 
+          {/* FILTRO COMBINATÓRIO POR MÚLTIPLOS GÊNEROS */}
+          {availableGenres.length > 0 && (
+            <View style={styles.genreFilterContainer}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.genreScroll}>
+                <TouchableOpacity
+                  style={[styles.genrePill, selectedGenres.length === 0 && styles.genrePillActive]}
+                  onPress={() => setSelectedGenres([])}
+                >
+                  <Text style={[styles.genrePillText, selectedGenres.length === 0 && styles.genrePillTextActive]}>
+                    Todos os Gêneros
+                  </Text>
+                </TouchableOpacity>
+
+                {availableGenres.map(g => {
+                  const isSelected = selectedGenres.includes(g);
+                  return (
+                    <TouchableOpacity
+                      key={g}
+                      style={[styles.genrePill, isSelected && styles.genrePillActive]}
+                      onPress={() => toggleGenreFilter(g)}
+                    >
+                      <Ionicons
+                        name={isSelected ? "checkbox" : "square-outline"}
+                        size={14}
+                        color={isSelected ? "#fff" : THEME.textMuted}
+                      />
+                      <Text style={[styles.genrePillText, isSelected && styles.genrePillTextActive]}>
+                        {g}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          )}
+
           {/* LISTA DE REGISTROS (FEED) */}
           <FlatList
             data={filteredRecords}
@@ -349,14 +473,14 @@ export default function App() {
                   <Ionicons name="musical-notes" size={40} color={THEME.primary} />
                 </View>
                 <Text style={styles.emptyText}>
-                  {searchQuery ? 'Nenhum resultado para a busca' : 'Nenhum registro ainda'}
+                  {searchQuery || selectedGenres.length > 0 ? 'Nenhum resultado para os filtros' : 'Nenhum registro ainda'}
                 </Text>
                 <Text style={styles.emptySubtext}>
-                  {searchQuery
-                    ? `Nenhuma música encontrada contendo "${searchQuery}".`
-                    : 'Cadastre sua primeira música e registre o seu dia para começar seu streak!'}
+                  {searchQuery || selectedGenres.length > 0
+                    ? `Nenhuma música encontrada com os filtros selecionados. Tente limpar ou redefinir.`
+                    : 'Cadastre sua primeira música com a API e registre o seu dia para começar seu streak!'}
                 </Text>
-                {!searchQuery && (
+                {!searchQuery && selectedGenres.length === 0 && (
                   <TouchableOpacity
                     style={styles.emptyButton}
                     onPress={() => setMusicModalVisible(true)}
@@ -370,7 +494,7 @@ export default function App() {
             renderItem={({ item }) => (
               <View style={styles.card}>
                 <Image
-                  source={{ uri: item.musica?.capa_url || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=500&auto=format&fit=crop&q=60' }}
+                  source={{ uri: item.musica?.capa_url || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80' }}
                   style={styles.cardImage}
                 />
                 <View style={styles.cardBody}>
@@ -395,8 +519,13 @@ export default function App() {
                     </Text>
                   ) : null}
 
-                  {/* AÇÕES (EDITAR / EXCLUIR) */}
+                  {/* AÇÕES: COMPARTILHAR (STORY), EDITAR E EXCLUIR */}
                   <View style={styles.cardActions}>
+                    <TouchableOpacity style={styles.actionBtn} onPress={() => handleShareRecord(item)}>
+                      <Ionicons name="share-social-outline" size={15} color="#38bdf8" />
+                      <Text style={[styles.actionBtnText, { color: '#38bdf8' }]}>Story</Text>
+                    </TouchableOpacity>
+
                     <TouchableOpacity style={styles.actionBtn} onPress={() => handleOpenEditRecord(item)}>
                       <Ionicons name="pencil-outline" size={15} color={THEME.primary} />
                       <Text style={styles.actionBtnText}>Editar</Text>
@@ -432,7 +561,7 @@ export default function App() {
             renderItem={({ item }) => (
               <TouchableOpacity style={styles.muralItem} onPress={() => handleOpenEditRecord(item)}>
                 <Image
-                  source={{ uri: item.musica?.capa_url || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=500&auto=format&fit=crop&q=60' }}
+                  source={{ uri: item.musica?.capa_url || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80' }}
                   style={styles.muralImage}
                 />
                 <View style={styles.muralOverlay}>
@@ -477,6 +606,27 @@ export default function App() {
             </View>
           </View>
 
+          {/* CARD DE NOTIFICAÇÕES E LEMBRETE DIÁRIO */}
+          <View style={styles.sectionCard}>
+            <View style={styles.reminderHeader}>
+              <View style={styles.reminderInfo}>
+                <Ionicons name="notifications" size={20} color={isReminderOn ? THEME.primary : THEME.textSub} />
+                <Text style={styles.sectionTitle}>Lembrete Diário (20:00)</Text>
+              </View>
+              <TouchableOpacity
+                style={[styles.toggleBtn, isReminderOn && styles.toggleBtnActive]}
+                onPress={handleToggleReminder}
+              >
+                <Text style={[styles.toggleBtnText, isReminderOn && styles.toggleBtnTextActive]}>
+                  {isReminderOn ? 'Ativado' : 'Desativado'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.sectionDesc}>
+              Receba um alerta amigável todas as noites para não esquecer de registrar sua faixa do dia e proteger seu streak.
+            </Text>
+          </View>
+
           <View style={styles.sectionCard}>
             <Text style={styles.sectionTitle}>Regras de Negócio do Streak</Text>
             <Text style={styles.sectionDesc}>
@@ -487,7 +637,7 @@ export default function App() {
             </Text>
             <TouchableOpacity style={styles.outlineButton} onPress={() => setMusicModalVisible(true)}>
               <Ionicons name="add-circle-outline" size={18} color={THEME.primary} />
-              <Text style={styles.outlineButtonText}>Cadastrar Nova Música no Catálogo</Text>
+              <Text style={styles.outlineButtonText}>Buscar Músicas na API Pública</Text>
             </TouchableOpacity>
           </View>
         </ScrollView>
@@ -568,7 +718,7 @@ export default function App() {
               <View style={styles.labelRow}>
                 <Text style={styles.inputLabel}>Música Escolhida:</Text>
                 <TouchableOpacity onPress={() => setMusicModalVisible(true)}>
-                  <Text style={styles.linkText}>+ Nova Música</Text>
+                  <Text style={styles.linkText}>+ Buscar na API</Text>
                 </TouchableOpacity>
               </View>
 
@@ -631,7 +781,7 @@ export default function App() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* MODAL: CADASTRAR MÚSICA */}
+      {/* MODAL: BUSCA NA API PÚBLICA DE MÚSICA & CADASTRO */}
       <Modal visible={musicModalVisible} animationType="slide" transparent>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -639,14 +789,49 @@ export default function App() {
         >
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Cadastrar Nova Música</Text>
+              <Text style={styles.modalTitle}>Buscar Música Online (API Pública)</Text>
               <TouchableOpacity onPress={() => setMusicModalVisible(false)}>
                 <Ionicons name="close" size={24} color={THEME.textMuted} />
               </TouchableOpacity>
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false}>
-              <Text style={styles.inputLabel}>Título da Música *</Text>
+              {/* CAMPO DE BUSCA NA API */}
+              <Text style={styles.inputLabel}>Pesquisar por Título ou Artista:</Text>
+              <View style={styles.apiSearchBar}>
+                <Ionicons name="cloud-search-outline" size={18} color={THEME.primary} />
+                <TextInput
+                  style={styles.apiSearchInput}
+                  placeholder="Ex: Coldplay, Queen, Alok, Matuê..."
+                  placeholderTextColor={THEME.textSub}
+                  value={apiSearchQuery}
+                  onChangeText={handleSearchMusicApi}
+                />
+                {isSearchingApi && <ActivityIndicator size="small" color={THEME.primary} />}
+              </View>
+
+              {/* RESULTADOS DA API PÚBLICA */}
+              {apiSearchResults.length > 0 && (
+                <View style={styles.apiResultsBox}>
+                  <Text style={styles.apiResultsHeader}>Toque para preencher automaticamente:</Text>
+                  {apiSearchResults.map((res, index) => (
+                    <TouchableOpacity
+                      key={index}
+                      style={styles.apiResultItem}
+                      onPress={() => handleSelectApiMusic(res)}
+                    >
+                      <Image source={{ uri: res.capa_url }} style={styles.apiResultImage} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.apiResultTitle} numberOfLines={1}>{res.titulo}</Text>
+                        <Text style={styles.apiResultArtist} numberOfLines={1}>{res.artista} • {res.genero}</Text>
+                      </View>
+                      <Ionicons name="download-outline" size={18} color={THEME.primary} />
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
+
+              <Text style={[styles.inputLabel, { marginTop: 16 }]}>Título da Música *</Text>
               <TextInput
                 style={styles.textInput}
                 value={musicTitle}
@@ -673,7 +858,7 @@ export default function App() {
                 placeholderTextColor={THEME.textSub}
               />
 
-              <Text style={styles.inputLabel}>URL da Capa do Álbum (Opcional)</Text>
+              <Text style={styles.inputLabel}>URL da Capa do Álbum (HD)</Text>
               <TextInput
                 style={styles.textInput}
                 value={musicCover}
@@ -681,6 +866,13 @@ export default function App() {
                 placeholder="https://..."
                 placeholderTextColor={THEME.textSub}
               />
+
+              {musicCover ? (
+                <View style={styles.coverPreviewContainer}>
+                  <Text style={styles.coverPreviewLabel}>Pré-visualização da Capa:</Text>
+                  <Image source={{ uri: musicCover }} style={styles.coverPreviewImage} />
+                </View>
+              ) : null}
 
               <TouchableOpacity style={styles.primaryButton} onPress={handleSaveMusic}>
                 <Text style={styles.primaryButtonText}>Salvar Música no Catálogo</Text>
@@ -812,10 +1004,41 @@ const styles = StyleSheet.create({
     color: THEME.textMain,
     fontSize: 14,
   },
+  genreFilterContainer: {
+    marginBottom: 8,
+  },
+  genreScroll: {
+    paddingHorizontal: 16,
+    gap: 8,
+  },
+  genrePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: THEME.surfaceCard,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: THEME.border,
+    gap: 6,
+  },
+  genrePillActive: {
+    backgroundColor: THEME.primary,
+    borderColor: THEME.primary,
+  },
+  genrePillText: {
+    color: THEME.textMuted,
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  genrePillTextActive: {
+    color: '#ffffff',
+    fontWeight: 'bold',
+  },
   listContainer: {
     paddingHorizontal: 16,
     paddingBottom: 85,
-    paddingTop: 8,
+    paddingTop: 4,
   },
   emptyContainer: {
     alignItems: 'center',
@@ -1069,11 +1292,42 @@ const styles = StyleSheet.create({
   sectionCard: {
     backgroundColor: THEME.surfaceCard,
     marginHorizontal: 16,
-    marginBottom: 85,
+    marginBottom: 16,
     borderRadius: 16,
     padding: 20,
     borderWidth: 1,
     borderColor: THEME.border,
+  },
+  reminderHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  reminderInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  toggleBtn: {
+    backgroundColor: THEME.surface,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: THEME.border,
+  },
+  toggleBtnActive: {
+    backgroundColor: THEME.primary,
+    borderColor: THEME.primary,
+  },
+  toggleBtnText: {
+    color: THEME.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  toggleBtnTextActive: {
+    color: '#ffffff',
   },
   sectionTitle: {
     color: THEME.textMain,
@@ -1156,7 +1410,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderColor: THEME.border,
     padding: 20,
-    maxHeight: '85%',
+    maxHeight: '88%',
   },
   modalHeader: {
     flexDirection: 'row',
@@ -1187,6 +1441,76 @@ const styles = StyleSheet.create({
     color: THEME.primary,
     fontSize: 12,
     fontWeight: '600',
+  },
+  apiSearchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: THEME.bg,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 44,
+    borderWidth: 1.5,
+    borderColor: THEME.primary,
+    gap: 8,
+  },
+  apiSearchInput: {
+    flex: 1,
+    color: THEME.textMain,
+    fontSize: 14,
+  },
+  apiResultsBox: {
+    backgroundColor: THEME.surface,
+    borderRadius: 12,
+    marginTop: 8,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: THEME.border,
+    maxHeight: 180,
+  },
+  apiResultsHeader: {
+    color: THEME.textSub,
+    fontSize: 11,
+    marginBottom: 6,
+    paddingHorizontal: 4,
+  },
+  apiResultItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: THEME.border,
+    gap: 8,
+  },
+  apiResultImage: {
+    width: 36,
+    height: 36,
+    borderRadius: 6,
+  },
+  apiResultTitle: {
+    color: THEME.textMain,
+    fontSize: 13,
+    fontWeight: 'bold',
+  },
+  apiResultArtist: {
+    color: THEME.textMuted,
+    fontSize: 11,
+  },
+  coverPreviewContainer: {
+    marginTop: 10,
+    alignItems: 'center',
+  },
+  coverPreviewLabel: {
+    color: THEME.textMuted,
+    fontSize: 11,
+    marginBottom: 6,
+  },
+  coverPreviewImage: {
+    width: 90,
+    height: 90,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: THEME.border,
   },
   textInput: {
     backgroundColor: THEME.bg,

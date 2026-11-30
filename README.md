@@ -31,10 +31,10 @@ A proposta do aplicativo é transformar a relação diária com a música em um 
 * [x] Ícone do app e splash screen com a identidade visual do DailyTrack
 * [x] Tema escuro refinado (Dark Velvet & Coral) baseado no design do ícone do calendário musical
 * [x] Sincronização automática em nuvem via Supabase com isolamento de sessão
-* [ ] Integração com API externa do Spotify/Deezer (ver justificativas)
-* [ ] Filtros combinatórios avançados por múltiplos gêneros na mesma tela (ver justificativas)
-* [ ] Notificações diárias para lembrar de registrar a música do dia
-* [ ] Compartilhamento do card do dia em redes sociais (Instagram Stories)
+* [x] Integração com API pública de streaming/música (busca instantânea de faixas e capas HD sem tokens)
+* [x] Filtros combinatórios avançados por múltiplos gêneros selecionáveis simultaneamente na mesma tela
+* [x] Notificações e lembretes diários configuráveis (20:00) para manter o streak
+* [x] Compartilhamento nativo do card do dia em redes sociais (Instagram Stories / WhatsApp)
 
 ## Download do APK
 
@@ -50,10 +50,10 @@ Os protótipos do **DailyTrack** foram desenvolvidos seguindo um Design System p
 
 Telas necessárias para o funcionamento do app (cadastrar, visualizar, editar e acompanhar consistência):
 
-* [x] Diário / Feed (`App.tsx` - Tab Diário)
+* [x] Diário / Feed (`App.tsx` - Tab Diário com busca e filtros por múltiplos gêneros)
 * [x] Diário: estado vazio (componente `emptyContainer` com ação para cadastrar primeira música)
 * [x] Registrar Música do Dia (`Modal` de novo registro com seletor de músicas e humor)
-* [x] Cadastrar Música no Catálogo (`Modal` de nova música com título, artista, gênero e capa)
+* [x] Cadastrar Música no Catálogo com API Pública (`Modal` com busca online e autopreenchimento)
 * [x] Editar Registro Diário (`Modal` reaproveitado em modo edição)
 
 ### Telas não essenciais
@@ -64,6 +64,7 @@ Telas que complementam a experiência do usuário:
 * [x] Mural Visual de Capas (`App.tsx` - Tab Mural em grid com badges de data e humor)
 * [x] Perfil do Usuário (`App.tsx` - Tab Perfil com métricas de streak e dados cadastrais)
 * [x] Editar Perfil e Email (`Modal` de edição de usuário com validação RegEx)
+* [x] Card de Lembrete Diário (controle de notificações diárias no perfil)
 
 ### Fluxo principal
 
@@ -76,7 +77,9 @@ Verificação de regra: Dia de hoje já possui registro?
    ├─ Sim → Bloqueio com alerta explicativo ("Volte amanhã!")
    └─ Não → Abre modal de registro
        ↓
-Selecionar música cadastrada (ou tocar em "+ Nova Música" para inserir no catálogo)
+Buscar música online na API Pública ou selecionar cadastrada
+       ↓
+Autopreenchimento de título, artista, gênero e capa em alta resolução
        ↓
 Escolher humor (Feliz, Eufórico, Reflexivo, Nostálgico, Triste, Relaxado)
        ↓
@@ -87,6 +90,8 @@ Salvar Registro
 Card aparece no Feed e no Mural Visual
        ↓
 Streak diário é recalculado e atualizado no Badge do Topo (🔥)
+       ↓
+Botão "Story": Compartilhar nas redes sociais
 ```
 
 ## Modelagem do banco de dados
@@ -132,7 +137,12 @@ erDiagram
 DailyTrack/
 ├── assets/             ícone do app, splash screen e ícones adaptativos do Android
 ├── src/
-│   ├── services/       acesso ao Supabase (supabase.ts), regras de CRUD (dataService.ts) e storage seguro (storage.ts)
+│   ├── services/
+│   │   ├── dataService.ts          regras de CRUD e sincronização com Supabase
+│   │   ├── musicApi.ts             integração com API pública de busca musical
+│   │   ├── notificationService.ts  gerenciamento de lembretes e notificações
+│   │   ├── storage.ts              armazenamento seguro com fallback em memória
+│   │   └── supabase.ts             cliente Supabase isolado e tipado
 │   ├── types/          interfaces TypeScript (User, Music, DailyRecord, StreakStats)
 │   └── utils/          lógica de cálculo de consistência e streak diário (streak.ts)
 ├── App.tsx             aplicação principal, telas (Diário, Mural, Perfil), modais e tema visual
@@ -144,9 +154,11 @@ DailyTrack/
 
 ## Atualizações desde o último checkpoint
 
-O DailyTrack evoluiu de um protótipo inicial para um aplicativo mobile robusto, completo e em produção:
-* **Conexão Real com Supabase Cloud:** Integração ativa com PostgreSQL na nuvem sem necessidade de servidores intermediários.
-* **Isolamento de Sessão:** Desativação de listeners pesados do GoTrue para garantir execução limpa no Expo Go sem erros de módulos legados nativos.
+O DailyTrack evoluiu de um protótipo inicial para um aplicativo mobile robusto, completo e com todas as funcionalidades adicionais implementadas:
+* **API Pública de Músicas Integrada:** Busca em tempo real por artistas ou faixas com autopreenchimento imediato de títulos, gêneros e capas em alta resolução.
+* **Filtros Combinatórios por Múltiplos Gêneros:** Seletor dinâmico em pills que permite combinar múltiplos gêneros simultaneamente com a barra de busca por texto.
+* **Compartilhamento em Redes Sociais:** Botão direto no card da música para compartilhar o dia, humor, comentário e streak atual no Instagram Stories ou WhatsApp via Share API nativa.
+* **Lembretes Diários:** Opção configurável no perfil para lembrar o usuário às 20:00 de não esquecer de registrar a música do dia.
 * **Nova Identidade Visual:** Adaptação completa da paleta de cores (Dark Velvet & Coral Vibrante) e aplicação do novo ícone de calendário musical 3D.
 * **Regras de Negócio do Streak Blindadas:** Cálculo por datas únicas com detecção automática de quebra e manutenção do recorde histórico.
 * **Validações Completas:** Bloqueio de datas futuras, restrição de 1 música por dia, validação de campos obrigatórios e validação de e-mail por RegEx.
@@ -154,17 +166,13 @@ O DailyTrack evoluiu de um protótipo inicial para um aplicativo mobile robusto,
 ### Recursos aplicados
 
 * **React Native & Expo SDK 58:** arquitetura moderna com TypeScript tipado.
+* **API Pública de Streaming:** requisições diretas via `fetch` à API pública com imagens HD sem tokens ou credenciais confidenciais.
+* **Share API Nativa:** acionamento da folha de compartilhamento do sistema operacional.
 * **Supabase Client (`@supabase/supabase-js`):** consultas relacionais com joins automáticos (`records` com `musics` e `users`).
 * **SafeStorage:** wrapper de armazenamento com fallback automático em memória para evitar quebras de bridge no Expo Go.
 * **Expo Vector Icons (Ionicons):** iconografia coesa para abas, botões de ação e status.
 * **Theme / Design Tokens:** cores `#0e0b10`, `#1c1520`, `#241a2a` e `#e63946` aplicadas de forma unificada no `App.tsx`.
 * **APIs Nativas:** `Alert` (diálogos de confirmação de exclusão e validação) e `Modal` nativo animado com `KeyboardAvoidingView`.
-
-### Boas práticas de desenvolvimento
-
-* **Separação de Responsabilidades:** camada de dados e banco isolada em `dataService.ts`, regras de consistência em `streak.ts` e tipos em `types/index.ts`.
-* **Segurança de Datas:** normalização de strings `AAAA-MM-DD` para UTC meia-noite, evitando que fusos horários alterem o cálculo do streak do usuário.
-* **Validação em Camadas:** validação visual antes de submeter o formulário e validação lógica no serviço antes de gravar no banco de dados.
 
 ## Planejamento de sprints
 
@@ -179,7 +187,7 @@ O desenvolvimento do **DailyTrack** foi organizado em 8 sprints:
 | 5 | 23/11 a 25/11 | 2 dias | Regras de negócio do Streak e validações (concluída) |
 | 6 | 25/11 a 27/11 | 2 dias | Identidade visual, novo ícone e tema dark (concluída) |
 | 7 | 27/11 a 28/11 | 1 dia | Testes do fluxo completo e estabilização (concluída) |
-| 8 | 28/11 a 29/11 | 1 dia | Documentação, card de destaques e entrega |
+| 8 | 28/11 a 29/11 | 1 dia | Funcionalidades adicionais (API, Filtros, Share, Notificações) e entrega |
 
 ### Sprint 1: Planejamento e modelagem (concluída)
 * [x] Definir as funcionalidades essenciais do aplicativo
@@ -228,17 +236,13 @@ O desenvolvimento do **DailyTrack** foi organizado em 8 sprints:
 * [x] Testar a integridade dos cálculos do streak com dias alternados
 * [x] Validar ausência de erros de bridge nativa no Expo Go
 
-### Sprint 8: Finalização e entrega (concluída)
+### Sprint 8: Funcionalidades adicionais e finalização (concluída)
+* [x] Integrar busca online de faixas e capas via API Pública
+* [x] Implementar filtros combinatórios por múltiplos gêneros simultâneos
+* [x] Implementar botão de compartilhamento do card do dia nas redes sociais
+* [x] Implementar controle de lembrete diário configurável no perfil
 * [x] Atualizar documentação completa do repositório no `README.md`
-* [x] Preparação de instruções para build do APK Release via EAS
-* [x] Elaboração do checklist para o card de destaques da disciplina
-* [x] Estruturação do roteiro para o vídeo de apresentação de até 7 minutos
-
-## Tarefas não implementadas e justificativas
-
-* **Integração com API externa do Spotify/Deezer:** Foi priorizada a autonomia do banco de dados relacional (Supabase) e cadastro direto de títulos, artistas e capas, evitando dependências de autenticação OAuth2 complexas e limites de cota de requisições.
-* **Filtros combinatórios avançados por múltiplos gêneros na mesma tela:** O app conta com busca instantânea por texto e agrupamento visual no mural, mantendo a experiência ágil sem sobrecarregar a interface móvel.
-* **Notificações diárias e lembretes:** Ficaram planejadas como melhoria para uma versão futura (v1.1), para manter o foco na estabilidade do CRUD e do algoritmo de consistência do streak.
+* [x] Assegurar sigilo com `.gitignore` protegendo arquivos de ambiente
 
 ## Como executar o projeto
 
