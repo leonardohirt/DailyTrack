@@ -9,6 +9,7 @@
 - [Visão Geral](#visão-geral)
 - [Funcionalidades Principais](#funcionalidades-principais)
 - [Modelagem de Dados e Regras de Negócio](#modelagem-de-dados-e-regras-de-negócio)
+- [Regras de Negócio do Streak](#regras-de-negócio-do-streak)
 - [Validações do Sistema](#validações-do-sistema)
 - [Tecnologias Utilizadas](#tecnologias-utilizadas)
 - [Planejamento de Sprints](#planejamento-de-sprints)
@@ -33,7 +34,7 @@ O aplicativo possui arquitetura híbrida: opera tanto com armazenamento offline 
 - **Cálculo de Sequência (*Streak*):** Algoritmo que calcula dias ininterruptos de registros ativos e mantém o recorde pessoal histórico.
 - **Mural Mensal:** Visualização cronológica dos registros em grade (*Grid*) com as capas dos álbuns e humores.
 - **CRUD Completo:** Listagem, detalhamento, edição de humor/comentário e exclusão de registros passados.
-- **Filtragem e Busca:** Busca instantânea por nome de música, artista ou humor.
+- **Filtragem e Busca:** Busca instantânea por nome de música, artista ou humor com estado amigável para busca vazia.
 - **Perfil do Usuário:** Dados cadastrais, estatísticas consolidadas e métricas de consistência.
 
 ---
@@ -71,10 +72,25 @@ O aplicativo baseia-se em três entidades centrais estruturadas no banco relacio
    - `comentario`: Reflexão ou nota pessoal sobre a música (TEXT, opcional).
    - *Restrição:* Paridade única `(usuario_id, data)` para impedir mais de um registro na mesma data.
 
-### Regra do *Streak* (Dias Consecutivos)
-O *streak* não é um campo estático no banco; ele é derivado a partir do histórico de datas ordenadas:
-- **Streak Atual:** Contagem regressiva a partir do dia atual (ou dia anterior, caso o registro de hoje ainda não tenha sido feito). Se houver quebra de continuidade superior a 1 dia, o contador reinicia em 1.
-- **Maior Streak (Recorde):** Maior intervalo ininterrupto de dias já alcançado na conta.
+---
+
+## Regras de Negócio do Streak
+
+O cálculo do *streak* segue diretrizes estritas de consistência temporal:
+
+1. **Contagem Exclusiva por DIA ÚNICO:**
+   - Um dia conta para o streak se houver pelo menos um registro válido naquela data.
+   - Dias consecutivos somam; um dia sem registro quebra a sequência.
+2. **Apenas UM Registro por Dia por Usuário:**
+   - Ao tentar registrar uma segunda música no mesmo dia, o app bloqueia a operação e exibe mensagem clara: *"Você já registrou a música de hoje! É permitido apenas 1 registro por dia para manter o seu streak. Volte amanhã!"*.
+3. **Múltiplas Músicas no Mesmo Dia NÃO Aumentam o Streak:**
+   - O algoritmo de cálculo deduplica as datas antes de computar os dias (`new Set(records.map(r => r.data))`), garantindo que registros repetidos na mesma data somem exatamente 1 dia.
+4. **Recorde Pessoal (*Best Streak*):**
+   - O maior streak contínuo da história do usuário é computado e exibido no perfil e no badge do cabeçalho.
+5. **Quebra Automática:**
+   - Se o usuário passar um dia sem registrar, o contador de streak atual é zerado (`0 dias`) até que um novo registro seja feito, momento em que volta a `1 dia`.
+6. **Data do Registro:**
+   - Datas futuras são estritamente proibidas tanto no formulário quanto na persistência. Registros retroativos válidos contam para a continuidade da data correspondente.
 
 ---
 
@@ -84,11 +100,11 @@ O sistema implementa validações defensivas tanto na camada de interface (*UI/F
 
 | Cenário de Validação | Comportamento Esperado / Tratamento |
 | :--- | :--- |
-| **Música sem título ou artista** | O formulário bloqueia a submissão e exibe alerta de campo obrigatório. |
-| **Registro duplicado no mesmo dia** | Bloqueio na interface ao selecionar data já preenchida e restrição `UNIQUE(usuario_id, data)`. |
-| **Data no futuro** | Validação rejeita datas posteriores ao dia corrente com alerta impeditivo. |
-| **Busca vazia** | Campo de busca com reset dinâmico e fallback amigável quando nenhum item é encontrado. |
-| **Email inválido ou duplicado** | Validação de unicidade no banco e na interface. |
+| **Música sem título ou artista** | O formulário bloqueia a submissão e exibe alerta de campo obrigatório (*"O título da música é obrigatório"* / *"O nome do artista é obrigatório"*). |
+| **Segunda música no mesmo dia** | Bloqueio imediato na tela ao clicar em adicionar se o dia de hoje já estiver preenchido, e bloqueio no salvar com alerta: *"Você já registrou a música de hoje! É permitido apenas 1 registro por dia"*. |
+| **Data no futuro** | Rejeição automática de datas posteriores a `DateTime.now()` com alerta impeditivo (*"Data no futuro não permitida!"*). |
+| **Busca vazia** | Estado amigável com ícone e mensagem explicativa orientando o usuário a limpar ou alterar o termo quando não houver correspondências. |
+| **Email inválido ou duplicado** | Validação por RegEx (`name@domain.com`) e rejeição de duplicidade no Supabase com mensagem amigável no modal de edição de perfil. |
 
 ---
 
@@ -97,7 +113,7 @@ O sistema implementa validações defensivas tanto na camada de interface (*UI/F
 - **Linguagem & Framework:** TypeScript, React Native & Expo SDK 58
 - **Backend & Banco de Dados:** Supabase (PostgreSQL) com fallback local em AsyncStorage
 - **Ícones & Estilização:** `@expo/vector-icons` (Ionicons) e StyleSheet nativo otimizado
-- **Datas:** Manipulação UTC segura contra fuso horários
+- **Datas:** Manipulação UTC segura contra distorções de fuso horário
 
 ---
 
@@ -106,44 +122,46 @@ O sistema implementa validações defensivas tanto na camada de interface (*UI/F
 ### Sprint 1 — Estrutura e Modelagem
 - [x] Configuração inicial do projeto Expo com TypeScript e definição do `package.json`.
 - [x] Criação da estrutura de pastas em arquitetura modular (`services`, `types`, `utils`).
-- [x] Modelagem das entidades: `User`, `Music` e `DailyRecord`.
-- [x] Configuração da persistência e cliente Supabase.
+- [x] Modelagem das entidades relacionais: `User`, `Music` e `DailyRecord`.
+- [x] Configuração da persistência e cliente Supabase com isolamento de sessão.
 - [x] Configuração da navegação principal por Bottom Navigation (`Diário`, `Mural`, `Perfil`).
 
 ### Sprint 2 — CRUD de Registros
 - [x] Implementação do cadastro manual e persistência de músicas (`DataService.createMusic`).
 - [x] Implementação do fluxo de salvamento do registro diário vinculando usuário, música, humor e nota.
 - [x] Listagem cronológica dos registros realizados na tela principal (*Feed/Home*).
-- [x] Tela e modal de detalhe com edição de humor, comentário e música selecionada.
-- [x] Exclusão de registro com diálogo de confirmação nativo.
+- [x] Modal de detalhe com edição de humor, comentário e música selecionada.
+- [x] Exclusão de registro com diálogo de confirmação nativo e aviso sobre impacto no streak.
 - [ ] Integração com API externa do Spotify/Deezer para busca automática de músicas.
   - *Justificativa:* Dependência externa complexa de credenciais OAuth2 e cotas; priorizou-se a autonomia do banco de dados relacional e cadastro direto.
 
 ### Sprint 3 — Diário e Visual
 - [x] Implementação do mural visual em grade (*Grid*) exibindo as capas dos álbuns com overlay de data e humor.
-- [x] Tela de Perfil do usuário com estatísticas gerais e avatar.
+- [x] Tela de Perfil do usuário com estatísticas gerais, dias gravados e avatar.
 - [x] Aplicação de paleta de cores Dark Theme consistente.
 - [x] Tarefa Nova: Componente de seleção visual de humor (*Mood Selector*) com emojis interativos.
 - [ ] Filtro avançado e combinatório de múltiplos gêneros na mesma tela.
   - *Justificativa:* Escopo simplificado para filtro direto por termo e ordenação por data visando garantir estabilidade e prazo de entrega.
 
 ### Sprint 4 — Streak, Validações e Estatísticas
-- [x] Implementação do algoritmo de cálculo de *streak* atual e recorde histórico com base nas datas dos registros (`calculateStreak`).
+- [x] Implementação das Regras de Negócio do Streak: cálculo exclusivo por dia único via `calculateStreak`.
 - [x] Exibição do contador de dias consecutivos em destaque (*badge* de fogo/sequência) no topo do app.
-- [x] Validação de duplicidade de registros para o mesmo dia e usuário.
+- [x] Implementação do recorde pessoal histórico (*Best Streak*).
+- [x] Bloqueio e validação contra o registro de uma segunda música no mesmo dia.
 - [x] Validação de bloqueio de datas futuras.
-- [x] Validação de campos obrigatórios no cadastro de músicas.
+- [x] Validação de campos obrigatórios no cadastro de músicas (título e artista).
+- [x] Validação de formato e unicidade de email no perfil do usuário.
 - [x] Tarefa Nova: Status banner exibindo conexão ativa com Supabase Cloud ou Modo Local.
 - [ ] Dashboard com gráficos avançados de pizza para distribuição de humor.
-  - *Justificativa:* Tempo insuficiente de desenvolvimento durante a sprint; priorizou-se o algoritmo de consistência do streak e validações do banco.
+  - *Justificativa:* Tempo insuficiente de desenvolvimento durante a sprint; priorizou-se a precisão do algoritmo de consistência do streak e validações críticas do banco.
 
 ### Sprint 5 — Acabamento e Entrega
-- [x] Dados de exemplo iniciais (*seed*) populando 5 dias de registros e 4 músicas clássicas.
+- [x] Dados de exemplo iniciais (*seed*) populando 5 dias de registros e 4 músicas clássicas no Supabase.
 - [x] Testes de interface e validações de fluxos de erro.
 - [x] Documentação completa no `README.md`.
 - [x] Preparação para build do APK Release via EAS.
 - [x] Publicação da *Release* oficial no GitHub.
-- [x] Roteiro do vídeo demonstrativo de até 7 minutos.
+- [x] Roteiro do vídeo demonstrativo de até 7 minutos com foco nas regras do streak.
 - [x] Checklist para o Card de Destaques da disciplina.
 
 ---
@@ -187,12 +205,6 @@ alter table records enable row level security;
 create policy "Acesso público users" on users for all using (true) with check (true);
 create policy "Acesso público musics" on musics for all using (true) with check (true);
 create policy "Acesso público records" on records for all using (true) with check (true);
-```
-
-Após criar as tabelas, adicione suas credenciais no arquivo `.env`:
-```env
-EXPO_PUBLIC_SUPABASE_URL=https://seu-projeto.supabase.co
-EXPO_PUBLIC_SUPABASE_ANON_KEY=sua-anon-key-aqui
 ```
 
 ---

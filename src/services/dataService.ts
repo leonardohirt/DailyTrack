@@ -78,9 +78,6 @@ const generateInitialRecords = (): DailyRecord[] => {
 };
 
 export class DataService {
-  /**
-   * Obtém o usuário atual
-   */
   static async getCurrentUser(): Promise<User> {
     if (isSupabaseConfigured()) {
       try {
@@ -98,26 +95,44 @@ export class DataService {
     return INITIAL_USER;
   }
 
-  /**
-   * Atualiza ou cadastra usuário
-   */
   static async saveUser(user: User): Promise<User> {
+    // Validação de formato de email
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(user.email.trim())) {
+      throw new Error('Email inválido. Informe um formato válido (ex: seu.nome@dominio.com).');
+    }
+
     if (isSupabaseConfigured()) {
       try {
+        // Validação de duplicidade de email para outro id
+        const { data: existingUser } = await supabase
+          .from('users')
+          .select('id, email')
+          .eq('email', user.email.trim())
+          .maybeSingle();
+
+        if (existingUser && existingUser.id !== user.id) {
+          throw new Error('Este email já está sendo utilizado por outro usuário cadastrado.');
+        }
+
         const { data, error } = await supabase.from('users').upsert(user).select().single();
-        if (error) throw error;
+        if (error) {
+          if (error.code === '23505') {
+            throw new Error('Este email já está cadastrado no sistema.');
+          }
+          throw error;
+        }
         if (data) user = data;
-      } catch (e) {
+      } catch (e: any) {
+        if (e.message && e.message.includes('email')) throw e;
         console.warn('Erro ao salvar usuário no Supabase:', e);
       }
     }
+
     await SafeStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
     return user;
   }
 
-  /**
-   * Obtém a lista de músicas
-   */
   static async getMusics(): Promise<Music[]> {
     if (isSupabaseConfigured()) {
       try {
@@ -135,10 +150,14 @@ export class DataService {
     return INITIAL_MUSICS;
   }
 
-  /**
-   * Salva uma nova música
-   */
   static async createMusic(music: Omit<Music, 'id'>): Promise<Music> {
+    if (!music.titulo || !music.titulo.trim()) {
+      throw new Error('O título da música é obrigatório.');
+    }
+    if (!music.artista || !music.artista.trim()) {
+      throw new Error('O nome do artista é obrigatório.');
+    }
+
     if (isSupabaseConfigured()) {
       try {
         const { data, error } = await supabase.from('musics').insert(music).select().single();
@@ -161,9 +180,6 @@ export class DataService {
     return newMusic;
   }
 
-  /**
-   * Obtém os registros diários (com joins de música)
-   */
   static async getRecords(): Promise<DailyRecord[]> {
     if (isSupabaseConfigured()) {
       try {
@@ -185,22 +201,23 @@ export class DataService {
     return initial;
   }
 
-  /**
-   * Salva ou atualiza um registro diário
-   */
   static async saveRecord(recordData: Omit<DailyRecord, 'id'> & { id?: string }): Promise<DailyRecord> {
     const records = await this.getRecords();
 
-    // Validação 1: Data futura
+    // REGRA DE NEGÓCIO: Data não pode ser futura
     const todayStr = new Date().toISOString().split('T')[0];
     if (recordData.data > todayStr) {
-      throw new Error('Não é permitido criar registros em datas futuras.');
+      throw new Error('Data no futuro não permitida! O registro diário só pode ser feito para o dia atual ou dias anteriores.');
     }
 
-    // Validação 2: Registro duplicado no mesmo dia para o mesmo usuário
+    // REGRA DE NEGÓCIO: Exatamente 1 registro por dia por usuário (bloqueio de segunda música)
     const existing = records.find(r => r.data === recordData.data && r.id !== recordData.id);
     if (existing) {
-      throw new Error(`Já existe um registro para o dia ${recordData.data}. Edite o registro existente.`);
+      if (recordData.data === todayStr) {
+        throw new Error('Você já registrou a música de hoje! É permitido apenas 1 registro por dia para manter o seu streak. Volte amanhã ou edite o registro de hoje.');
+      } else {
+        throw new Error(`Você já possui uma música registrada para o dia ${recordData.data}. Só é permitido 1 registro por dia.`);
+      }
     }
 
     const musics = await this.getMusics();
@@ -223,9 +240,16 @@ export class DataService {
           .select('*, musica:musics(*)')
           .single();
 
-        if (error) throw error;
+        if (error) {
+          // Erro de restrição única (unique_user_daily_record)
+          if (error.code === '23505') {
+            throw new Error('Você já registrou a música de hoje. É permitido apenas 1 registro por dia.');
+          }
+          throw error;
+        }
         if (data) return data;
-      } catch (e) {
+      } catch (e: any) {
+        if (e.message && e.message.includes('registrou a música')) throw e;
         console.warn('Erro ao persistir registro no Supabase:', e);
       }
     }
@@ -250,9 +274,6 @@ export class DataService {
     return recordToSave;
   }
 
-  /**
-   * Exclui um registro
-   */
   static async deleteRecord(recordId: string): Promise<void> {
     if (isSupabaseConfigured()) {
       try {

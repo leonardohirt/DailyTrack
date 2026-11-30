@@ -42,6 +42,7 @@ export default function App() {
   const [recordModalVisible, setRecordModalVisible] = useState(false);
   const [editingRecord, setEditingRecord] = useState<DailyRecord | null>(null);
   const [musicModalVisible, setMusicModalVisible] = useState(false);
+  const [profileModalVisible, setProfileModalVisible] = useState(false);
 
   // Formulário de Registro
   const [selectedMusicId, setSelectedMusicId] = useState<string>('');
@@ -55,6 +56,10 @@ export default function App() {
   const [musicGenre, setMusicGenre] = useState('');
   const [musicCover, setMusicCover] = useState('');
 
+  // Formulário de Perfil (Edição)
+  const [profileName, setProfileName] = useState('');
+  const [profileEmail, setProfileEmail] = useState('');
+
   // Busca e Filtros
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -67,6 +72,8 @@ export default function App() {
         DataService.getRecords(),
       ]);
       setCurrentUser(u);
+      setProfileName(u?.nome || '');
+      setProfileEmail(u?.email || '');
       setMusics(m);
       setRecords(r);
       if (m.length > 0 && !selectedMusicId) {
@@ -84,11 +91,21 @@ export default function App() {
   }, []);
 
   const streak = calculateStreak(records);
+  const todayStr = new Date().toISOString().split('T')[0];
+  const hasRegisteredToday = records.some(r => r.data === todayStr);
 
-  // Abertura para novo registro
+  // Abertura para novo registro com verificação prévia
   const handleOpenNewRecord = () => {
+    if (hasRegisteredToday) {
+      Alert.alert(
+        'Música de Hoje Já Registrada! 🎵',
+        'Você já registrou a sua música de hoje. Cada dia conta apenas uma vez para o streak!\n\nVocê pode editar o seu registro atual pela lista ou voltar amanhã para continuar sua sequência.'
+      );
+      return;
+    }
+
     setEditingRecord(null);
-    setSelectedDate(new Date().toISOString().split('T')[0]);
+    setSelectedDate(todayStr);
     setSelectedMood('Feliz');
     setComment('');
     if (musics.length > 0) setSelectedMusicId(musics[0].id);
@@ -105,7 +122,7 @@ export default function App() {
     setRecordModalVisible(true);
   };
 
-  // Salvar Registro com validações completas
+  // Salvar Registro com validações de negócio
   const handleSaveRecord = async () => {
     if (!selectedMusicId) {
       Alert.alert('Validação', 'Por favor, selecione uma música para o seu dia.');
@@ -117,16 +134,28 @@ export default function App() {
       return;
     }
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    // REGRA DE VALIDAÇÃO: Bloqueio de data futura
     if (selectedDate > todayStr) {
-      Alert.alert('Validação', 'Não é permitido registrar músicas em datas futuras!');
+      Alert.alert('Data Inválida', 'Data no futuro não permitida! O registro diário só pode ser feito para o dia de hoje ou dias anteriores.');
+      return;
+    }
+
+    // REGRA DE VALIDAÇÃO: Bloqueio de segundo registro na mesma data
+    const duplicate = records.find(r => r.data === selectedDate && r.id !== editingRecord?.id);
+    if (duplicate) {
+      Alert.alert(
+        'Limite Diário Atingido',
+        selectedDate === todayStr
+          ? 'Você já registrou a música de hoje! É permitido apenas 1 registro por dia para manter o seu streak. Volte amanhã!'
+          : `Você já possui um registro feito na data ${selectedDate}. Cada dia conta apenas uma vez para a sequência musical.`
+      );
       return;
     }
 
     try {
       await DataService.saveRecord({
         id: editingRecord?.id,
-        usuario_id: currentUser?.id || 'usr_default_01',
+        usuario_id: currentUser?.id || 'b007e197-ed43-4128-b923-f86395207654',
         musica_id: selectedMusicId,
         data: selectedDate,
         humor: selectedMood,
@@ -135,9 +164,14 @@ export default function App() {
 
       setRecordModalVisible(false);
       await loadData();
-      Alert.alert('Sucesso', editingRecord ? 'Registro atualizado!' : 'Música do dia salva com sucesso!');
+      Alert.alert(
+        'Sucesso',
+        editingRecord
+          ? 'Registro atualizado com sucesso!'
+          : 'Música do dia registrada com sucesso! Seu streak diário está ativo. 🔥'
+      );
     } catch (e: any) {
-      Alert.alert('Aviso', e.message || 'Erro ao salvar registro.');
+      Alert.alert('Aviso de Validação', e.message || 'Erro ao salvar registro.');
     }
   };
 
@@ -145,7 +179,7 @@ export default function App() {
   const handleDeleteRecord = (record: DailyRecord) => {
     Alert.alert(
       'Confirmar Exclusão',
-      `Deseja realmente remover o registro de ${record.data}?`,
+      `Deseja realmente remover o registro de ${record.data}? Se esse for o registro que mantém o seu streak de hoje, a sequência poderá ser impactada.`,
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -160,14 +194,14 @@ export default function App() {
     );
   };
 
-  // Salvar Nova Música
+  // Salvar Nova Música com validação
   const handleSaveMusic = async () => {
     if (!musicTitle.trim()) {
-      Alert.alert('Validação', 'O título da música é obrigatório.');
+      Alert.alert('Campo Obrigatório', 'Música sem título: O título da música é obrigatório.');
       return;
     }
     if (!musicArtist.trim()) {
-      Alert.alert('Validação', 'O nome do artista é obrigatório.');
+      Alert.alert('Campo Obrigatório', 'Música sem artista: O nome do artista/banda é obrigatório.');
       return;
     }
 
@@ -186,9 +220,37 @@ export default function App() {
       setMusicModalVisible(false);
       await loadData();
       setSelectedMusicId(created.id);
-      Alert.alert('Sucesso', 'Música cadastrada no catálogo!');
+      Alert.alert('Sucesso', 'Música cadastrada com sucesso no catálogo!');
     } catch (e: any) {
-      Alert.alert('Erro', e.message || 'Falha ao cadastrar música.');
+      Alert.alert('Erro ao Salvar Música', e.message || 'Falha ao cadastrar música.');
+    }
+  };
+
+  // Salvar Edição de Perfil com validação de email
+  const handleSaveProfile = async () => {
+    if (!profileName.trim()) {
+      Alert.alert('Validação', 'O nome do usuário não pode ficar em branco.');
+      return;
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(profileEmail.trim())) {
+      Alert.alert('Email Inválido', 'Por favor, informe um endereço de email em formato válido (ex: nome@email.com).');
+      return;
+    }
+
+    try {
+      if (!currentUser) return;
+      const updated = await DataService.saveUser({
+        ...currentUser,
+        nome: profileName.trim(),
+        email: profileEmail.trim(),
+      });
+      setCurrentUser(updated);
+      setProfileModalVisible(false);
+      Alert.alert('Perfil Atualizado', 'Seus dados foram atualizados com sucesso!');
+    } catch (e: any) {
+      Alert.alert('Erro de Validação de Email', e.message || 'Falha ao atualizar perfil.');
     }
   };
 
@@ -211,24 +273,24 @@ export default function App() {
       <View style={styles.header}>
         <View>
           <Text style={styles.headerTitle}>DailyTrack 🎵</Text>
-          <Text style={styles.headerSubtitle}>Seu diário musical com consistência</Text>
+          <Text style={styles.headerSubtitle}>1 música por dia • Seu streak diário</Text>
         </View>
 
         {/* BADGE DE STREAK EM DESTAQUE */}
         <View style={styles.streakBadge}>
-          <Text style={styles.streakFire}>🔥</Text>
+          <Text style={styles.streakFire}>{streak.currentStreak > 0 ? '🔥' : '❄️'}</Text>
           <View>
-            <Text style={styles.streakNumber}>{streak.currentStreak} dias</Text>
-            <Text style={styles.streakLabel}>Recorde: {streak.bestStreak}</Text>
+            <Text style={styles.streakNumber}>{streak.currentStreak} {streak.currentStreak === 1 ? 'dia' : 'dias'}</Text>
+            <Text style={styles.streakLabel}>Recorde: {streak.bestStreak} {streak.bestStreak === 1 ? 'dia' : 'dias'}</Text>
           </View>
         </View>
       </View>
 
-      {/* BANNER SUPABASE CONFIG STATUS */}
+      {/* BANNER DE STATUS DO SUPABASE E STATUS DO REGISTRO DE HOJE */}
       <View style={[styles.statusBanner, isSupabaseConfigured() ? styles.bannerConnected : styles.bannerOffline]}>
         <Ionicons name={isSupabaseConfigured() ? "cloud-done-outline" : "save-outline"} size={16} color="#fff" />
         <Text style={styles.statusBannerText}>
-          {isSupabaseConfigured() ? "Conectado ao Supabase Cloud" : "Modo Local Ativo (Pronto para conectar ao Supabase)"}
+          {isSupabaseConfigured() ? "Supabase Cloud Conectado" : "Modo Local Offline"} • {hasRegisteredToday ? "Música de hoje registrada ✓" : "Nenhuma música registrada hoje ainda!"}
         </Text>
       </View>
 
@@ -259,9 +321,15 @@ export default function App() {
             contentContainerStyle={styles.listContainer}
             ListEmptyComponent={
               <View style={styles.emptyContainer}>
-                <Ionicons name="musical-notes-outline" size={48} color="#475569" />
-                <Text style={styles.emptyText}>Nenhum registro encontrado.</Text>
-                <Text style={styles.emptySubtext}>Toque no botão "+" abaixo para adicionar sua música de hoje!</Text>
+                <Ionicons name="search-outline" size={48} color="#475569" />
+                <Text style={styles.emptyText}>
+                  {searchQuery ? 'Nenhum resultado para a busca' : 'Nenhum registro ainda'}
+                </Text>
+                <Text style={styles.emptySubtext}>
+                  {searchQuery
+                    ? `Nenhuma música encontrada contendo "${searchQuery}". Tente outro termo ou limpe a busca.`
+                    : 'Toque no botão "+" abaixo para registrar sua primeira música e começar o seu streak!'}
+                </Text>
               </View>
             }
             renderItem={({ item }) => (
@@ -313,7 +381,7 @@ export default function App() {
 
       {currentTab === 'mural' && (
         <View style={styles.tabContent}>
-          <Text style={styles.sectionHeader}>Mural Visual de Capas</Text>
+          <Text style={styles.sectionHeader}>Mural Visual de Capas (1 por dia)</Text>
           <FlatList
             data={records}
             numColumns={3}
@@ -346,26 +414,34 @@ export default function App() {
             <Text style={styles.profileName}>{currentUser?.nome || 'Usuário'}</Text>
             <Text style={styles.profileEmail}>{currentUser?.email || 'email@diariomusical.app'}</Text>
 
+            <TouchableOpacity style={styles.editProfilePill} onPress={() => setProfileModalVisible(true)}>
+              <Ionicons name="create-outline" size={14} color="#38bdf8" />
+              <Text style={styles.editProfilePillText}>Editar Perfil e Email</Text>
+            </TouchableOpacity>
+
             <View style={styles.statsRow}>
               <View style={styles.statBox}>
-                <Text style={styles.statValue}>{records.length}</Text>
-                <Text style={styles.statLabel}>Registros</Text>
+                <Text style={styles.statValue}>{streak.totalDays}</Text>
+                <Text style={styles.statLabel}>Dias Gravados</Text>
               </View>
               <View style={styles.statBox}>
-                <Text style={styles.statValue}>{streak.currentStreak}</Text>
+                <Text style={[styles.statValue, { color: '#f97316' }]}>{streak.currentStreak}</Text>
                 <Text style={styles.statLabel}>Streak Atual</Text>
               </View>
               <View style={styles.statBox}>
-                <Text style={styles.statValue}>{streak.bestStreak}</Text>
-                <Text style={styles.statLabel}>Maior Streak</Text>
+                <Text style={[styles.statValue, { color: '#38bdf8' }]}>{streak.bestStreak}</Text>
+                <Text style={styles.statLabel}>Recorde Pessoal</Text>
               </View>
             </View>
           </View>
 
           <View style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>Modelagem & Banco de Dados</Text>
+            <Text style={styles.sectionTitle}>Regras de Negócio do Streak</Text>
             <Text style={styles.sectionDesc}>
-              App preparado para Supabase e sincronização local offline com 3 entidades: Usuários, Músicas e Registros.
+              • O streak conta apenas por <Text style={{ fontWeight: 'bold', color: '#f8fafc' }}>dia</Text>.{'\n'}
+              • Apenas <Text style={{ fontWeight: 'bold', color: '#f8fafc' }}>1 música por dia</Text> é permitida por usuário.{'\n'}
+              • Dias consecutivos somam; um dia sem registrar reseta a sequência atual.{'\n'}
+              • Seu maior streak já alcançado fica sempre salvo como <Text style={{ fontWeight: 'bold', color: '#f8fafc' }}>Recorde Pessoal</Text>.
             </Text>
             <TouchableOpacity style={styles.outlineButton} onPress={() => setMusicModalVisible(true)}>
               <Ionicons name="add-circle-outline" size={18} color="#38bdf8" />
@@ -510,7 +586,7 @@ export default function App() {
               {/* Botão de Salvar */}
               <TouchableOpacity style={styles.primaryButton} onPress={handleSaveRecord}>
                 <Text style={styles.primaryButtonText}>
-                  {editingRecord ? 'Atualizar Registro' : 'Salvar no Meu Diário'}
+                  {editingRecord ? 'Atualizar Registro' : 'Salvar Música de Hoje'}
                 </Text>
               </TouchableOpacity>
             </ScrollView>
@@ -571,6 +647,49 @@ export default function App() {
 
               <TouchableOpacity style={styles.primaryButton} onPress={handleSaveMusic}>
                 <Text style={styles.primaryButtonText}>Salvar Música</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* MODAL: EDITAR PERFIL E EMAIL (Demonstração de validação) */}
+      <Modal visible={profileModalVisible} animationType="slide" transparent>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalOverlay}
+        >
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Editar Dados do Usuário</Text>
+              <TouchableOpacity onPress={() => setProfileModalVisible(false)}>
+                <Ionicons name="close" size={24} color="#94a3b8" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <Text style={styles.inputLabel}>Nome Completo *</Text>
+              <TextInput
+                style={styles.textInput}
+                value={profileName}
+                onChangeText={setProfileName}
+                placeholder="Seu nome"
+                placeholderTextColor="#64748b"
+              />
+
+              <Text style={styles.inputLabel}>Endereço de Email (Único) *</Text>
+              <TextInput
+                style={styles.textInput}
+                value={profileEmail}
+                onChangeText={setProfileEmail}
+                placeholder="exemplo@email.com"
+                placeholderTextColor="#64748b"
+                autoCapitalize="none"
+                keyboardType="email-address"
+              />
+
+              <TouchableOpacity style={styles.primaryButton} onPress={handleSaveProfile}>
+                <Text style={styles.primaryButtonText}>Salvar Alterações</Text>
               </TouchableOpacity>
             </ScrollView>
           </View>
@@ -841,6 +960,21 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginTop: 2,
   },
+  editProfilePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#0c4a6e',
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 14,
+    marginTop: 8,
+    gap: 4,
+  },
+  editProfilePillText: {
+    color: '#38bdf8',
+    fontSize: 11,
+    fontWeight: '600',
+  },
   statsRow: {
     flexDirection: 'row',
     marginTop: 20,
@@ -881,7 +1015,7 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
     fontSize: 13,
     marginTop: 6,
-    lineHeight: 18,
+    lineHeight: 20,
   },
   outlineButton: {
     flexDirection: 'row',
