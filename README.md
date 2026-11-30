@@ -1,252 +1,264 @@
-# DailyTrack — Diário Musical 🎵
+# DailyTrack 🎵
 
-> Aplicativo mobile desenvolvido em React Native / Expo (Android/iOS) para registro diário de experiências musicais, formação de acervo pessoal e acompanhamento de consistência (*streaks*), integrado ao **Supabase** e com suporte offline local via AsyncStorage.
+## Sobre o app
 
----
+O **DailyTrack** é um aplicativo mobile focado no registro do hábito de escuta musical diária, formação de um acervo afetivo pessoal e acompanhamento de consistência (*streaks*). O usuário seleciona a música que marcou o seu dia, atribui um humor (*mood*), adiciona um comentário reflexivo e constrói um histórico sonoro ao longo dos meses.
 
-## Sumário
+A proposta do aplicativo é transformar a relação diária com a música em um diário reflexivo e visual, incentivando a disciplina diária através do contador de dias consecutivos (*streak* com badge de fogo). O app possui arquitetura híbrida: opera tanto com sincronização em nuvem pelo **Supabase** (PostgreSQL) quanto com armazenamento offline local com fallback seguro (`SafeStorage`), garantindo funcionamento contínuo e responsivo.
 
-- [Visão Geral](#visão-geral)
-- [Funcionalidades Principais](#funcionalidades-principais)
-- [Modelagem de Dados e Regras de Negócio](#modelagem-de-dados-e-regras-de-negócio)
-- [Regras de Negócio do Streak](#regras-de-negócio-do-streak)
-- [Validações do Sistema](#validações-do-sistema)
-- [Tecnologias Utilizadas](#tecnologias-utilizadas)
-- [Planejamento de Sprints](#planejamento-de-sprints)
-- [Configuração do Banco no Supabase](#configuração-do-banco-no-supabase)
-- [Instalação e Execução](#instalação-e-execução)
-- [Geração do APK Release (EAS Build)](#geração-do-apk-release-eas-build)
-- [Autores](#autores)
+### Funcionalidades essenciais
 
----
+* [x] Registrar música do dia (vincular música, humor, comentário e data)
+* [x] Listar e visualizar registros diários em feed cronológico
+* [x] Marcar o dia como registrado e avançar o streak
+* [x] Definir humor (*mood*) para o dia através de seletor visual com emojis
+* [x] Cadastrar novas faixas musicais com título, artista, gênero e URL da capa
+* [x] Visualizar o mural mensal em grade (*Grid 3x3*) com as capas dos álbuns
+* [x] Cálculo automático de sequência diária (*Streak* atual e recorde histórico)
+* [x] Quebra automática do streak ao pular um dia sem registrar
+* [x] Bloqueio estrito de segunda música no mesmo dia (apenas 1 registro diário por usuário)
+* [x] Persistir músicas, registros e dados de perfil no banco de dados (Supabase / Local)
+* [x] Editar registro diário (alterar humor, comentário e música)
+* [x] Excluir registro diário (com diálogo de confirmação)
+* [x] Definir data do registro com bloqueio estrito de datas no futuro
+* [x] Validar todos os campos dos formulários com alertas impeditivos claros
+* [x] Busca instantânea com estado amigável para busca vazia
 
-## Visão Geral
+### Funcionalidades adicionais
 
-O **DailyTrack (Diário Musical)** é um aplicativo mobile focado no registro do hábito de escuta musical diária. O usuário seleciona uma música que marcou o seu dia, atribui um humor (*mood*), adiciona um comentário reflexivo e constrói um histórico afetivo e sonoro ao longo dos meses.
+* [x] Tela de Perfil com estatísticas detalhadas (dias gravados, streak atual e recorde)
+* [x] Edição de perfil com validação de formato e unicidade de e-mail
+* [x] Ícone do app e splash screen com a identidade visual do DailyTrack
+* [x] Tema escuro refinado (Dark Velvet & Coral) baseado no design do ícone do calendário musical
+* [x] Sincronização automática em nuvem via Supabase com isolamento de sessão
+* [ ] Integração com API externa do Spotify/Deezer (ver justificativas)
+* [ ] Filtros combinatórios avançados por múltiplos gêneros na mesma tela (ver justificativas)
+* [ ] Notificações diárias para lembrar de registrar a música do dia
+* [ ] Compartilhamento do card do dia em redes sociais (Instagram Stories)
 
-O aplicativo possui arquitetura híbrida: opera tanto com armazenamento offline local (AsyncStorage) com dados de exemplo iniciais (*seed*), quanto com sincronização em nuvem pelo **Supabase**.
+## Download do APK
 
----
+O APK de instalação para Android (versão 1.0.0) está disponível na página de [Releases do repositório](https://github.com/leonardohirt/DailyTrack/releases).
 
-## Funcionalidades Principais
+Para instalar: baixe o arquivo `.apk` no celular, abra-o e autorize a instalação de fontes desconhecidas.
 
-- **Registro Diário:** Cadastro de exatamente uma música por dia por usuário com humor e anotações.
-- **Cálculo de Sequência (*Streak*):** Algoritmo que calcula dias ininterruptos de registros ativos e mantém o recorde pessoal histórico.
-- **Mural Mensal:** Visualização cronológica dos registros em grade (*Grid*) com as capas dos álbuns e humores.
-- **CRUD Completo:** Listagem, detalhamento, edição de humor/comentário e exclusão de registros passados.
-- **Filtragem e Busca:** Busca instantânea por nome de música, artista ou humor com estado amigável para busca vazia.
-- **Perfil do Usuário:** Dados cadastrais, estatísticas consolidadas e métricas de consistência.
+## Protótipos de tela
 
----
+Os protótipos do **DailyTrack** foram desenvolvidos seguindo um Design System próprio, com definição de paleta temática (Dark Velvet & Coral Vibrante), tipografia clara, espaçamentos consistentes, componentes reutilizáveis e estados de interface.
 
-## Modelagem de Dados e Regras de Negócio
+### Telas essenciais
 
-O aplicativo baseia-se em três entidades centrais estruturadas no banco relacional:
+Telas necessárias para o funcionamento do app (cadastrar, visualizar, editar e acompanhar consistência):
 
-```
-┌──────────────┐          1:N          ┌──────────────┐          N:1          ┌──────────────┐
-│   Usuário    │ ───────────────────── │   Registro   │ ───────────────────── │    Música    │
-└──────────────┘                       └──────────────┘                       └──────────────┘
-```
+* [x] Diário / Feed (`App.tsx` - Tab Diário)
+* [x] Diário: estado vazio (componente `emptyContainer` com ação para cadastrar primeira música)
+* [x] Registrar Música do Dia (`Modal` de novo registro com seletor de músicas e humor)
+* [x] Cadastrar Música no Catálogo (`Modal` de nova música com título, artista, gênero e capa)
+* [x] Editar Registro Diário (`Modal` reaproveitado em modo edição)
 
-### Entidades e Atributos
+### Telas não essenciais
 
-1. **Usuário (`users`)**
-   - `id`: Chave primária (UUID).
-   - `nome`: Nome completo ou de exibição do usuário (TEXT, NOT NULL).
-   - `email`: Endereço de correio eletrônico único (TEXT, UNIQUE, NOT NULL).
+Telas que complementam a experiência do usuário:
 
-2. **Música (`musics`)**
-   - `id`: Chave primária (UUID).
-   - `titulo`: Nome da faixa musical (TEXT, NOT NULL).
-   - `artista`: Cantor(a) ou banda (TEXT, NOT NULL).
-   - `genero`: Categoria musical (TEXT, opcional).
-   - `capa_url`: Caminho local ou URL da imagem do álbum (TEXT, opcional com fallback padrão).
+* [x] Splash Screen (configurada no `app.json` com o novo ícone do app)
+* [x] Mural Visual de Capas (`App.tsx` - Tab Mural em grid com badges de data e humor)
+* [x] Perfil do Usuário (`App.tsx` - Tab Perfil com métricas de streak e dados cadastrais)
+* [x] Editar Perfil e Email (`Modal` de edição de usuário com validação RegEx)
 
-3. **Registro (`records`)**
-   - `id`: Chave primária (UUID).
-   - `usuario_id`: Chave estrangeira referenciando `users(id)` (UUID, NOT NULL).
-   - `musica_id`: Chave estrangeira referenciando `musics(id)` (UUID, NOT NULL).
-   - `data`: Data do registro no padrão ISO-8601 `YYYY-MM-DD` (DATE / TEXT, NOT NULL).
-   - `humor`: Emoção/sentimento associado ao dia (TEXT, NOT NULL).
-   - `comentario`: Reflexão ou nota pessoal sobre a música (TEXT, opcional).
-   - *Restrição:* Paridade única `(usuario_id, data)` para impedir mais de um registro na mesma data.
+### Fluxo principal
 
----
-
-## Regras de Negócio do Streak
-
-O cálculo do *streak* segue diretrizes estritas de consistência temporal:
-
-1. **Contagem Exclusiva por DIA ÚNICO:**
-   - Um dia conta para o streak se houver pelo menos um registro válido naquela data.
-   - Dias consecutivos somam; um dia sem registro quebra a sequência.
-2. **Apenas UM Registro por Dia por Usuário:**
-   - Ao tentar registrar uma segunda música no mesmo dia, o app bloqueia a operação e exibe mensagem clara: *"Você já registrou a música de hoje! É permitido apenas 1 registro por dia para manter o seu streak. Volte amanhã!"*.
-3. **Múltiplas Músicas no Mesmo Dia NÃO Aumentam o Streak:**
-   - O algoritmo de cálculo deduplica as datas antes de computar os dias (`new Set(records.map(r => r.data))`), garantindo que registros repetidos na mesma data somem exatamente 1 dia.
-4. **Recorde Pessoal (*Best Streak*):**
-   - O maior streak contínuo da história do usuário é computado e exibido no perfil e no badge do cabeçalho.
-5. **Quebra Automática:**
-   - Se o usuário passar um dia sem registrar, o contador de streak atual é zerado (`0 dias`) até que um novo registro seja feito, momento em que volta a `1 dia`.
-6. **Data do Registro:**
-   - Datas futuras são estritamente proibidas tanto no formulário quanto na persistência. Registros retroativos válidos contam para a continuidade da data correspondente.
-
----
-
-## Validações do Sistema
-
-O sistema implementa validações defensivas tanto na camada de interface (*UI/Form State*) quanto na camada de persistência:
-
-| Cenário de Validação | Comportamento Esperado / Tratamento |
-| :--- | :--- |
-| **Música sem título ou artista** | O formulário bloqueia a submissão e exibe alerta de campo obrigatório (*"O título da música é obrigatório"* / *"O nome do artista é obrigatório"*). |
-| **Segunda música no mesmo dia** | Bloqueio imediato na tela ao clicar em adicionar se o dia de hoje já estiver preenchido, e bloqueio no salvar com alerta: *"Você já registrou a música de hoje! É permitido apenas 1 registro por dia"*. |
-| **Data no futuro** | Rejeição automática de datas posteriores a `DateTime.now()` com alerta impeditivo (*"Data no futuro não permitida!"*). |
-| **Busca vazia** | Estado amigável com ícone e mensagem explicativa orientando o usuário a limpar ou alterar o termo quando não houver correspondências. |
-| **Email inválido ou duplicado** | Validação por RegEx (`name@domain.com`) e rejeição de duplicidade no Supabase com mensagem amigável no modal de edição de perfil. |
-
----
-
-## Tecnologias Utilizadas
-
-- **Linguagem & Framework:** TypeScript, React Native & Expo SDK 58
-- **Backend & Banco de Dados:** Supabase (PostgreSQL) com fallback local em AsyncStorage
-- **Ícones & Estilização:** `@expo/vector-icons` (Ionicons) e StyleSheet nativo otimizado
-- **Datas:** Manipulação UTC segura contra distorções de fuso horário
-
----
-
-## Planejamento de Sprints
-
-### Sprint 1 — Estrutura e Modelagem
-- [x] Configuração inicial do projeto Expo com TypeScript e definição do `package.json`.
-- [x] Criação da estrutura de pastas em arquitetura modular (`services`, `types`, `utils`).
-- [x] Modelagem das entidades relacionais: `User`, `Music` e `DailyRecord`.
-- [x] Configuração da persistência e cliente Supabase com isolamento de sessão.
-- [x] Configuração da navegação principal por Bottom Navigation (`Diário`, `Mural`, `Perfil`).
-
-### Sprint 2 — CRUD de Registros
-- [x] Implementação do cadastro manual e persistência de músicas (`DataService.createMusic`).
-- [x] Implementação do fluxo de salvamento do registro diário vinculando usuário, música, humor e nota.
-- [x] Listagem cronológica dos registros realizados na tela principal (*Feed/Home*).
-- [x] Modal de detalhe com edição de humor, comentário e música selecionada.
-- [x] Exclusão de registro com diálogo de confirmação nativo e aviso sobre impacto no streak.
-- [ ] Integração com API externa do Spotify/Deezer para busca automática de músicas.
-  - *Justificativa:* Dependência externa complexa de credenciais OAuth2 e cotas; priorizou-se a autonomia do banco de dados relacional e cadastro direto.
-
-### Sprint 3 — Diário e Visual
-- [x] Implementação do mural visual em grade (*Grid*) exibindo as capas dos álbuns com overlay de data e humor.
-- [x] Tela de Perfil do usuário com estatísticas gerais, dias gravados e avatar.
-- [x] Aplicação de paleta de cores Dark Theme consistente.
-- [x] Tarefa Nova: Componente de seleção visual de humor (*Mood Selector*) com emojis interativos.
-- [ ] Filtro avançado e combinatório de múltiplos gêneros na mesma tela.
-  - *Justificativa:* Escopo simplificado para filtro direto por termo e ordenação por data visando garantir estabilidade e prazo de entrega.
-
-### Sprint 4 — Streak, Validações e Estatísticas
-- [x] Implementação das Regras de Negócio do Streak: cálculo exclusivo por dia único via `calculateStreak`.
-- [x] Exibição do contador de dias consecutivos em destaque (*badge* de fogo/sequência) no topo do app.
-- [x] Implementação do recorde pessoal histórico (*Best Streak*).
-- [x] Bloqueio e validação contra o registro de uma segunda música no mesmo dia.
-- [x] Validação de bloqueio de datas futuras.
-- [x] Validação de campos obrigatórios no cadastro de músicas (título e artista).
-- [x] Validação de formato e unicidade de email no perfil do usuário.
-- [x] Tarefa Nova: Status banner exibindo conexão ativa com Supabase Cloud ou Modo Local.
-- [ ] Dashboard com gráficos avançados de pizza para distribuição de humor.
-  - *Justificativa:* Tempo insuficiente de desenvolvimento durante a sprint; priorizou-se a precisão do algoritmo de consistência do streak e validações críticas do banco.
-
-### Sprint 5 — Acabamento e Entrega
-- [x] Dados de exemplo iniciais (*seed*) populando 5 dias de registros e 4 músicas clássicas no Supabase.
-- [x] Testes de interface e validações de fluxos de erro.
-- [x] Documentação completa no `README.md`.
-- [x] Preparação para build do APK Release via EAS.
-- [x] Publicação da *Release* oficial no GitHub.
-- [x] Roteiro do vídeo demonstrativo de até 7 minutos com foco nas regras do streak.
-- [x] Checklist para o Card de Destaques da disciplina.
-
----
-
-## Configuração do Banco no Supabase
-
-Para conectar seu próprio banco de dados, execute o seguinte script no **SQL Editor** do seu painel Supabase:
-
-```sql
-create table if not exists users (
-  id uuid primary key default gen_random_uuid(),
-  nome text not null,
-  email text unique not null,
-  created_at timestamp with time zone default timezone('utc'::text, now()) not null
-);
-
-create table if not exists musics (
-  id uuid primary key default gen_random_uuid(),
-  titulo text not null,
-  artista text not null,
-  genero text,
-  capa_url text,
-  created_at timestamp with time zone default timezone('utc'::text, now()) not null
-);
-
-create table if not exists records (
-  id uuid primary key default gen_random_uuid(),
-  usuario_id uuid not null references users(id) on delete cascade,
-  musica_id uuid not null references musics(id) on delete cascade,
-  data date not null default current_date,
-  humor text not null,
-  comentario text,
-  created_at timestamp with time zone default timezone('utc'::text, now()) not null,
-  constraint unique_user_daily_record unique (usuario_id, data)
-);
-
-alter table users enable row level security;
-alter table musics enable row level security;
-alter table records enable row level security;
-
-create policy "Acesso público users" on users for all using (true) with check (true);
-create policy "Acesso público musics" on musics for all using (true) with check (true);
-create policy "Acesso público records" on records for all using (true) with check (true);
+```text
+Diário (Feed)
+   ↓
+Botão "+" (Registrar Música do Dia)
+   ↓
+Verificação de regra: Dia de hoje já possui registro?
+   ├─ Sim → Bloqueio com alerta explicativo ("Volte amanhã!")
+   └─ Não → Abre modal de registro
+       ↓
+Selecionar música cadastrada (ou tocar em "+ Nova Música" para inserir no catálogo)
+       ↓
+Escolher humor (Feliz, Eufórico, Reflexivo, Nostálgico, Triste, Relaxado)
+       ↓
+Escrever comentário / reflexão do dia
+       ↓
+Salvar Registro
+       ↓
+Card aparece no Feed e no Mural Visual
+       ↓
+Streak diário é recalculado e atualizado no Badge do Topo (🔥)
 ```
 
----
+## Modelagem do banco de dados
 
-## Instalação e Execução
+O aplicativo utiliza modelagem relacional persistida no **Supabase (PostgreSQL)** com suporte a fallback local offline seguro (`SafeStorage` / AsyncStorage).
+
+```mermaid
+erDiagram
+    users ||--o{ records : realiza
+    musics ||--o{ records : associada
+    users {
+        UUID id PK
+        TEXT nome
+        TEXT email UK
+        TIMESTAMP created_at
+    }
+    musics {
+        UUID id PK
+        TEXT titulo
+        TEXT artista
+        TEXT genero
+        TEXT capa_url
+        TIMESTAMP created_at
+    }
+    records {
+        UUID id PK
+        UUID usuario_id FK
+        UUID musica_id FK
+        DATE data
+        TEXT humor
+        TEXT comentario
+        TIMESTAMP created_at
+    }
+```
+
+> **Restrição de Unicidade:** A tabela `records` possui a restrição `UNIQUE (usuario_id, data)` para assegurar matematicamente no banco que cada usuário só pode ter exatamente **1 música por dia**.
+
+> **Regra do Streak:** O streak não é salvo como campo fixo no banco; ele é computado dinamicamente em `src/utils/streak.ts` por datas únicas ordenadas, evitando redundâncias caso houvesse múltiplas inserções na mesma data.
+
+## Estrutura do projeto
+
+```text
+DailyTrack/
+├── assets/             ícone do app, splash screen e ícones adaptativos do Android
+├── src/
+│   ├── services/       acesso ao Supabase (supabase.ts), regras de CRUD (dataService.ts) e storage seguro (storage.ts)
+│   ├── types/          interfaces TypeScript (User, Music, DailyRecord, StreakStats)
+│   └── utils/          lógica de cálculo de consistência e streak diário (streak.ts)
+├── App.tsx             aplicação principal, telas (Diário, Mural, Perfil), modais e tema visual
+├── app.json            metadados do Expo, nome do app, ícones e splash screen
+├── package.json        dependências e scripts do projeto
+├── tsconfig.json       configurações do TypeScript
+└── README.md           documentação completa do projeto
+```
+
+## Atualizações desde o último checkpoint
+
+O DailyTrack evoluiu de um protótipo inicial para um aplicativo mobile robusto, completo e em produção:
+* **Conexão Real com Supabase Cloud:** Integração ativa com PostgreSQL na nuvem sem necessidade de servidores intermediários.
+* **Isolamento de Sessão:** Desativação de listeners pesados do GoTrue para garantir execução limpa no Expo Go sem erros de módulos legados nativos.
+* **Nova Identidade Visual:** Adaptação completa da paleta de cores (Dark Velvet & Coral Vibrante) e aplicação do novo ícone de calendário musical 3D.
+* **Regras de Negócio do Streak Blindadas:** Cálculo por datas únicas com detecção automática de quebra e manutenção do recorde histórico.
+* **Validações Completas:** Bloqueio de datas futuras, restrição de 1 música por dia, validação de campos obrigatórios e validação de e-mail por RegEx.
+
+### Recursos aplicados
+
+* **React Native & Expo SDK 58:** arquitetura moderna com TypeScript tipado.
+* **Supabase Client (`@supabase/supabase-js`):** consultas relacionais com joins automáticos (`records` com `musics` e `users`).
+* **SafeStorage:** wrapper de armazenamento com fallback automático em memória para evitar quebras de bridge no Expo Go.
+* **Expo Vector Icons (Ionicons):** iconografia coesa para abas, botões de ação e status.
+* **Theme / Design Tokens:** cores `#0e0b10`, `#1c1520`, `#241a2a` e `#e63946` aplicadas de forma unificada no `App.tsx`.
+* **APIs Nativas:** `Alert` (diálogos de confirmação de exclusão e validação) e `Modal` nativo animado com `KeyboardAvoidingView`.
+
+### Boas práticas de desenvolvimento
+
+* **Separação de Responsabilidades:** camada de dados e banco isolada em `dataService.ts`, regras de consistência em `streak.ts` e tipos em `types/index.ts`.
+* **Segurança de Datas:** normalização de strings `AAAA-MM-DD` para UTC meia-noite, evitando que fusos horários alterem o cálculo do streak do usuário.
+* **Validação em Camadas:** validação visual antes de submeter o formulário e validação lógica no serviço antes de gravar no banco de dados.
+
+## Planejamento de sprints
+
+O desenvolvimento do **DailyTrack** foi organizado em 8 sprints:
+
+| Sprint | Período | Duração | Foco |
+|---|---|---|---|
+| 1 | 02/11 a 08/11 | 1 semana | Planejamento, prototipação e modelagem (concluída) |
+| 2 | 09/11 a 15/11 | 1 semana | Estrutura inicial, Expo e TypeScript (concluída) |
+| 3 | 16/11 a 20/11 | 5 dias | Telas de Diário, Mural e Modais (concluída) |
+| 4 | 20/11 a 23/11 | 3 dias | Integração com Supabase e persistência (concluída) |
+| 5 | 23/11 a 25/11 | 2 dias | Regras de negócio do Streak e validações (concluída) |
+| 6 | 25/11 a 27/11 | 2 dias | Identidade visual, novo ícone e tema dark (concluída) |
+| 7 | 27/11 a 28/11 | 1 dia | Testes do fluxo completo e estabilização (concluída) |
+| 8 | 28/11 a 29/11 | 1 dia | Documentação, card de destaques e entrega |
+
+### Sprint 1: Planejamento e modelagem (concluída)
+* [x] Definir as funcionalidades essenciais do aplicativo
+* [x] Modelar as entidades: Usuário, Música e Registro
+* [x] Definir o fluxo de navegação entre as telas
+* [x] Especificar a regra do streak e o bloqueio de 1 música por dia
+
+### Sprint 2: Estrutura inicial e tipagem (concluída)
+* [x] Criar o projeto utilizando Expo e TypeScript
+* [x] Configurar o repositório GitHub com branch main e fluxo de commits
+* [x] Organizar a estrutura de pastas (`src/services`, `src/types`, `src/utils`)
+* [x] Definir interfaces TypeScript para `User`, `Music`, `DailyRecord` e `StreakStats`
+
+### Sprint 3: Composição de telas e CRUD (concluída)
+* [x] Desenvolver a tela principal **Diário** (`feed`) com cards de música
+* [x] Desenvolver a tela **Mural Visual** (`mural`) com grade de capas
+* [x] Desenvolver a tela **Perfil** (`profile`) com estatísticas de registros
+* [x] Implementar modal de cadastro de registros diários com seletor de humor
+* [x] Implementar modal de cadastro de novas músicas no catálogo
+* [x] Implementar edição e exclusão de registros com diálogo de confirmação
+
+### Sprint 4: Persistência com Supabase e armazenamento local (concluída)
+* [x] Criar tabelas relacionais no Supabase (`users`, `musics`, `records`)
+* [x] Configurar cliente `@supabase/supabase-js` com credenciais de projeto
+* [x] Implementar camada `SafeStorage` para garantir funcionamento offline
+* [x] Conectar telas ao Supabase para leitura e gravação em tempo real
+
+### Sprint 5: Regras do Streak e validações (concluída)
+* [x] Implementar algoritmo de streak com deduplicação de datas em `src/utils/streak.ts`
+* [x] Implementar detecção de quebra automática de sequência e manutenção do recorde histórico
+* [x] Implementar bloqueio contra segundo registro na mesma data
+* [x] Validar bloqueio de datas futuras no calendário
+* [x] Validar campos obrigatórios no cadastro de músicas (título e artista)
+* [x] Validar formato de e-mail por expressão regular (RegEx) na edição de perfil
+* [x] Implementar estado amigável para busca vazia com botão de ação
+
+### Sprint 6: Identidade visual e novo ícone (concluída)
+* [x] Configurar o novo ícone do app no `assets/icon.png` e splash screen
+* [x] Aplicar nova paleta de cores (Dark Velvet `#0e0b10` e Coral `#e63946`)
+* [x] Ajustar contrastes e tipografia para garantir legibilidade
+* [x] Padronizar badges visuais com feedback interativo (🔥 para ativo e ❄️ para quebrado)
+
+### Sprint 7: Testes e estabilização (concluída)
+* [x] Testar o fluxo completo de cadastro, edição e exclusão de músicas e registros
+* [x] Testar a persistência com banco zerado e criação de novos dados
+* [x] Testar a integridade dos cálculos do streak com dias alternados
+* [x] Validar ausência de erros de bridge nativa no Expo Go
+
+### Sprint 8: Finalização e entrega (concluída)
+* [x] Atualizar documentação completa do repositório no `README.md`
+* [x] Preparação de instruções para build do APK Release via EAS
+* [x] Elaboração do checklist para o card de destaques da disciplina
+* [x] Estruturação do roteiro para o vídeo de apresentação de até 7 minutos
+
+## Tarefas não implementadas e justificativas
+
+* **Integração com API externa do Spotify/Deezer:** Foi priorizada a autonomia do banco de dados relacional (Supabase) e cadastro direto de títulos, artistas e capas, evitando dependências de autenticação OAuth2 complexas e limites de cota de requisições.
+* **Filtros combinatórios avançados por múltiplos gêneros na mesma tela:** O app conta com busca instantânea por texto e agrupamento visual no mural, mantendo a experiência ágil sem sobrecarregar a interface móvel.
+* **Notificações diárias e lembretes:** Ficaram planejadas como melhoria para uma versão futura (v1.1), para manter o foco na estabilidade do CRUD e do algoritmo de consistência do streak.
+
+## Como executar o projeto
 
 ### Pré-requisitos
-- Node.js instalado (v18+)
-- Aplicativo **Expo Go** instalado no celular Android ou emulador configurado
+* Node.js (v18 ou superior)
+* npm ou yarn
+* Aplicativo **Expo Go** instalado no celular Android
 
-### Passos
-
-1. Clone o repositório:
+### Instalação e execução
 ```bash
+# 1. Clone o repositório
 git clone https://github.com/leonardohirt/DailyTrack.git
+
+# 2. Acesse a pasta do projeto
 cd DailyTrack
-```
 
-2. Instale as dependências:
-```bash
+# 3. Instale as dependências
 npm install
-```
 
-3. Inicie o servidor de desenvolvimento:
-```bash
+# 4. Inicie o servidor Expo
 npx expo start
 ```
-Escaneie o QR Code com o aplicativo **Expo Go** no seu celular ou pressione `a` para abrir no emulador Android.
-
----
-
-## Geração do APK Release (EAS Build)
-
-Para compilar o `.apk` direto para distribuição:
-
-```bash
-npx eas-cli build -p android --profile preview
-```
-
----
-
-## Autores
-
-- **Leonardo Hirt Moraes** — Desenvolvedor do Projeto
-- Projeto prático avaliativo da disciplina de Programação para Dispositivos Móveis (PDM).
+* Leia o QR Code com o aplicativo **Expo Go** no celular (ou pressione `a` para executar no emulador Android conectado).
