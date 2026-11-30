@@ -24,30 +24,38 @@ import { calculateStreak } from './src/utils/streak';
 import { searchPublicMusics, PublicMusicResult } from './src/services/musicApi';
 import { NotificationService } from './src/services/notificationService';
 
-// PALETA DE CORES INSPIRADA NO ÍCONE DO DAILYTRACK
-const THEME = {
-  bg: '#0e0b10',
-  surface: '#1c1520',
-  surfaceCard: '#241a2a',
-  border: '#38283f',
-  primary: '#e63946',
-  primaryHover: '#ff4d5a',
-  primaryGlow: 'rgba(230, 57, 70, 0.20)',
-  accentCream: '#fcf4ec',
-  textMain: '#ffffff',
-  textMuted: '#a89aa8',
-  textSub: '#706072',
-  streakOrange: '#f97316',
+/**
+ * PALETA EDITORIAL AUTÊNTICA (Inspirada no ícone, revistas de música e apps de curadoria pessoal)
+ * - Fundo: preto fosco quente (#0c0a0d / #141116)
+ * - Linhas e divisores estruturais: cinza neutro escuro (#252028)
+ * - Primária / Assinatura: Vermelho Carmim Editorial (#d93845)
+ * - Superfícies secundárias: (#1a161e)
+ * - Tipografia: Branco leite (#f7f5f8), Neutro secundário (#9e96a3), Legendas (#6b6370)
+ */
+const PALETTE = {
+  bg: '#0c0a0d',
+  surface: '#141116',
+  surfaceElevated: '#1c1720',
+  border: '#29232e',
+  borderSubtle: '#1f1a23',
+  primary: '#d93845',
+  primarySoft: '#2d1519',
+  cream: '#f7f5f8',
+  textSecondary: '#9e96a3',
+  textMuted: '#6b6370',
+  accentStreak: '#ea580c',
 };
 
 const MOODS = ['Feliz', 'Eufórico', 'Reflexivo', 'Nostálgico', 'Triste', 'Relaxado'] as const;
-const MOOD_EMOJIS: Record<string, string> = {
-  Feliz: '😊',
-  Eufórico: '🤩',
-  Reflexivo: '🌌',
-  Nostálgico: '📻',
-  Triste: '🌧️',
-  Relaxado: '☕',
+
+// Mapeamento de humor para ícones lineares sutis (sem depender de emojis como UI)
+const MOOD_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
+  Feliz: 'sunny-outline',
+  Eufórico: 'flash-outline',
+  Reflexivo: 'moon-outline',
+  Nostálgico: 'hourglass-outline',
+  Triste: 'cloud-outline',
+  Relaxado: 'cafe-outline',
 };
 
 export default function App() {
@@ -57,7 +65,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Estados dos Modais
+  // Modais
   const [recordModalVisible, setRecordModalVisible] = useState(false);
   const [editingRecord, setEditingRecord] = useState<DailyRecord | null>(null);
   const [musicModalVisible, setMusicModalVisible] = useState(false);
@@ -66,7 +74,7 @@ export default function App() {
   // Formulário de Registro
   const [selectedMusicId, setSelectedMusicId] = useState<string>('');
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
-  const [selectedMood, setSelectedMood] = useState<typeof MOODS[number]>('Feliz');
+  const [selectedMood, setSelectedMood] = useState<typeof MOODS[number]>('Reflexivo');
   const [comment, setComment] = useState<string>('');
 
   // Formulário de Música e Busca Pública
@@ -78,12 +86,12 @@ export default function App() {
   const [apiSearchResults, setApiSearchResults] = useState<PublicMusicResult[]>([]);
   const [isSearchingApi, setIsSearchingApi] = useState(false);
 
-  // Formulário de Perfil (Edição)
+  // Perfil
   const [profileName, setProfileName] = useState('');
   const [profileEmail, setProfileEmail] = useState('');
   const [isReminderOn, setIsReminderOn] = useState(false);
 
-  // Busca Geral e Filtro Combinatório por Múltiplos Gêneros
+  // Filtros
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
 
@@ -120,7 +128,6 @@ export default function App() {
   const todayStr = new Date().toISOString().split('T')[0];
   const hasRegisteredToday = records.some(r => r.data === todayStr);
 
-  // Extrair lista de gêneros existentes únicos para os filtros combinatórios
   const availableGenres = Array.from(
     new Set(
       records
@@ -137,7 +144,6 @@ export default function App() {
     }
   };
 
-  // Buscar música via API Pública em tempo real
   const handleSearchMusicApi = async (query: string) => {
     setApiSearchQuery(query);
     if (!query.trim() || query.length < 2) {
@@ -161,12 +167,21 @@ export default function App() {
     setApiSearchResults([]);
   };
 
-  // Abertura para novo registro com verificação prévia
   const handleOpenNewRecord = () => {
     if (hasRegisteredToday) {
       Alert.alert(
-        'Música de Hoje Já Registrada! 🎵',
-        'Você já registrou a sua música de hoje. Cada dia conta apenas uma vez para o streak!\n\nVocê pode editar o seu registro atual pela lista ou voltar amanhã para continuar sua sequência.'
+        'Registro de Hoje Concluído',
+        'Você já escolheu a sua música de hoje. Cada dia conta uma única vez para a sua linha do tempo. Deseja editar a entrada existente?',
+        [
+          { text: 'Agora não', style: 'cancel' },
+          {
+            text: 'Editar Entrada',
+            onPress: () => {
+              const todayRec = records.find(r => r.data === todayStr);
+              if (todayRec) handleOpenEditRecord(todayRec);
+            },
+          },
+        ]
       );
       return;
     }
@@ -174,10 +189,10 @@ export default function App() {
     if (musics.length === 0) {
       Alert.alert(
         'Nenhuma Música Cadastrada',
-        'Você precisa cadastrar ao menos uma música no catálogo antes de registrar o seu dia. Vamos cadastrar agora?',
+        'Pesquise uma música ou cadastre uma faixa no catálogo antes de criar o seu registro de hoje.',
         [
-          { text: 'Cancelar', style: 'cancel' },
-          { text: 'Cadastrar Música', onPress: () => setMusicModalVisible(true) },
+          { text: 'Voltar', style: 'cancel' },
+          { text: 'Buscar Música', onPress: () => setMusicModalVisible(true) },
         ]
       );
       return;
@@ -185,13 +200,12 @@ export default function App() {
 
     setEditingRecord(null);
     setSelectedDate(todayStr);
-    setSelectedMood('Feliz');
+    setSelectedMood('Reflexivo');
     setComment('');
     if (musics.length > 0) setSelectedMusicId(musics[0].id);
     setRecordModalVisible(true);
   };
 
-  // Abertura para editar registro existente
   const handleOpenEditRecord = (rec: DailyRecord) => {
     setEditingRecord(rec);
     setSelectedDate(rec.data);
@@ -201,32 +215,29 @@ export default function App() {
     setRecordModalVisible(true);
   };
 
-  // Salvar Registro com validações de negócio
   const handleSaveRecord = async () => {
     if (!selectedMusicId) {
-      Alert.alert('Validação', 'Por favor, selecione uma música para o seu dia.');
+      Alert.alert('Atenção', 'Selecione uma faixa para vincular ao registro.');
       return;
     }
 
     if (!selectedDate || !/^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) {
-      Alert.alert('Validação', 'Informe uma data válida no formato AAAA-MM-DD.');
+      Alert.alert('Formato Inválido', 'A data deve seguir o formato AAAA-MM-DD.');
       return;
     }
 
-    // REGRA DE VALIDAÇÃO: Bloqueio de data futura
     if (selectedDate > todayStr) {
-      Alert.alert('Data Inválida', 'Data no futuro não permitida! O registro diário só pode ser feito para o dia de hoje ou dias anteriores.');
+      Alert.alert('Data Futura', 'O diário reflete o momento presente ou passado. Datas futuras não são permitidas.');
       return;
     }
 
-    // REGRA DE VALIDAÇÃO: Bloqueio de segundo registro na mesma data
     const duplicate = records.find(r => r.data === selectedDate && r.id !== editingRecord?.id);
     if (duplicate) {
       Alert.alert(
-        'Limite Diário Atingido',
+        'Data Já Preenchida',
         selectedDate === todayStr
-          ? 'Você já registrou a música de hoje! É permitido apenas 1 registro por dia para manter o seu streak. Volte amanhã!'
-          : `Você já possui um registro feito na data ${selectedDate}. Cada dia conta apenas uma vez para a sequência musical.`
+          ? 'Você já tem uma música registrada para hoje. Edite a entrada atual pela lista.'
+          : `Já existe um registro em ${selectedDate}. Cada dia aceita apenas uma faixa.`
       );
       return;
     }
@@ -243,26 +254,19 @@ export default function App() {
 
       setRecordModalVisible(false);
       await loadData();
-      Alert.alert(
-        'Sucesso',
-        editingRecord
-          ? 'Registro atualizado com sucesso!'
-          : 'Música do dia registrada com sucesso! Seu streak diário está ativo. 🔥'
-      );
     } catch (e: any) {
-      Alert.alert('Aviso de Validação', e.message || 'Erro ao salvar registro.');
+      Alert.alert('Erro ao Salvar', e.message || 'Não foi possível salvar o registro.');
     }
   };
 
-  // Excluir Registro
   const handleDeleteRecord = (record: DailyRecord) => {
     Alert.alert(
-      'Confirmar Exclusão',
-      `Deseja realmente remover o registro de ${record.data}? Se esse for o registro que mantém o seu streak de hoje, a sequência poderá ser impactada.`,
+      'Remover Registro',
+      `Excluir o registro de ${record.data}? Caso esta entrada faça parte da sua sequência ininterrupta, o cálculo do streak poderá ser reajustado.`,
       [
         { text: 'Cancelar', style: 'cancel' },
         {
-          text: 'Excluir',
+          text: 'Remover',
           style: 'destructive',
           onPress: async () => {
             await DataService.deleteRecord(record.id);
@@ -273,14 +277,13 @@ export default function App() {
     );
   };
 
-  // Salvar Nova Música com validação
   const handleSaveMusic = async () => {
     if (!musicTitle.trim()) {
-      Alert.alert('Campo Obrigatório', 'Música sem título: O título da música é obrigatório.');
+      Alert.alert('Campo Obrigatório', 'Informe o título da faixa.');
       return;
     }
     if (!musicArtist.trim()) {
-      Alert.alert('Campo Obrigatório', 'Música sem artista: O nome do artista/banda é obrigatório.');
+      Alert.alert('Campo Obrigatório', 'Informe o nome do artista ou banda.');
       return;
     }
 
@@ -288,7 +291,7 @@ export default function App() {
       const created = await DataService.createMusic({
         titulo: musicTitle.trim(),
         artista: musicArtist.trim(),
-        genero: musicGenre.trim() || 'Geral',
+        genero: musicGenre.trim() || 'Outro',
         capa_url: musicCover.trim() || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80',
       });
 
@@ -301,49 +304,42 @@ export default function App() {
       setMusicModalVisible(false);
       await loadData();
       setSelectedMusicId(created.id);
-      Alert.alert('Sucesso', 'Música cadastrada com sucesso no catálogo!');
     } catch (e: any) {
-      Alert.alert('Erro ao Salvar Música', e.message || 'Falha ao cadastrar música.');
+      Alert.alert('Erro ao Cadastrar', e.message || 'Falha ao salvar faixa.');
     }
   };
 
-  // Compartilhamento do Card do Dia (Instagram Stories / Redes Sociais)
   const handleShareRecord = async (record: DailyRecord) => {
     try {
-      const emoji = MOOD_EMOJIS[record.humor] || '🎵';
-      const commentPart = record.comentario ? `\n"${record.comentario}"` : '';
-      const message = `🎵 Minha Música do Dia no DailyTrack!\n\n` +
-        `📀 ${record.musica?.titulo} — ${record.musica?.artista}\n` +
-        `Mood: ${emoji} ${record.humor}\n` +
-        `📅 Data: ${record.data}\n` +
-        `🔥 Streak ativo: ${streak.currentStreak} dias consecutivos!${commentPart}\n\n` +
-        `#DailyTrack #MusicaDoDia #MusicDiary`;
+      const commentPart = record.comentario ? `\n"${record.comentario}"\n` : '';
+      const message = `${record.musica?.titulo} — ${record.musica?.artista}\n` +
+        `Data: ${record.data} • Humor: ${record.humor}\n` +
+        `${commentPart}\n` +
+        `Registrado no DailyTrack (Sequência: ${streak.currentStreak} dias)`;
 
       await Share.share({
         message,
-        title: `DailyTrack: ${record.musica?.titulo}`,
+        title: `${record.musica?.titulo} no DailyTrack`,
       });
     } catch (error: any) {
-      Alert.alert('Compartilhamento', error.message || 'Não foi possível compartilhar.');
+      Alert.alert('Compartilhamento', error.message || 'Erro ao compartilhar.');
     }
   };
 
-  // Alternar Notificação Diária
   const handleToggleReminder = async () => {
     const updated = await NotificationService.toggleReminder();
     setIsReminderOn(updated);
   };
 
-  // Salvar Edição de Perfil com validação de email
   const handleSaveProfile = async () => {
     if (!profileName.trim()) {
-      Alert.alert('Validação', 'O nome do usuário não pode ficar em branco.');
+      Alert.alert('Campo Obrigatório', 'O nome não pode estar vazio.');
       return;
     }
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(profileEmail.trim())) {
-      Alert.alert('Email Inválido', 'Por favor, informe um endereço de email em formato válido (ex: nome@email.com).');
+      Alert.alert('Email Inválido', 'Insira um endereço de e-mail no formato nome@dominio.com.');
       return;
     }
 
@@ -356,86 +352,90 @@ export default function App() {
       });
       setCurrentUser(updated);
       setProfileModalVisible(false);
-      Alert.alert('Perfil Atualizado', 'Seus dados foram atualizados com sucesso!');
     } catch (e: any) {
-      Alert.alert('Erro de Validação de Email', e.message || 'Falha ao atualizar perfil.');
+      Alert.alert('Erro ao Atualizar', e.message || 'Falha ao atualizar dados de usuário.');
     }
   };
 
-  // Filtro combinatório: busca por texto + múltiplos gêneros simultâneos
   const filteredRecords = records.filter(r => {
-    // 1. Filtro por múltiplos gêneros selecionados
     if (selectedGenres.length > 0) {
       const musicGenre = r.musica?.genero || '';
-      if (!selectedGenres.includes(musicGenre)) {
-        return false;
-      }
+      if (!selectedGenres.includes(musicGenre)) return false;
     }
 
-    // 2. Filtro por texto
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
-    const titleMatch = r.musica?.titulo.toLowerCase().includes(q);
-    const artistMatch = r.musica?.artista.toLowerCase().includes(q);
-    const moodMatch = r.humor.toLowerCase().includes(q);
-    const genreMatch = r.musica?.genero?.toLowerCase().includes(q);
-    return titleMatch || artistMatch || moodMatch || genreMatch;
+    return (
+      r.musica?.titulo.toLowerCase().includes(q) ||
+      r.musica?.artista.toLowerCase().includes(q) ||
+      r.humor.toLowerCase().includes(q) ||
+      (r.musica?.genero && r.musica.genero.toLowerCase().includes(q))
+    );
   });
+
+  // Formatação legível de data (ex: 29 de novembro)
+  const formatDisplayDate = (isoDate: string) => {
+    const parts = isoDate.split('-');
+    if (parts.length !== 3) return isoDate;
+    const months = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+    const day = parseInt(parts[2], 10);
+    const month = months[parseInt(parts[1], 10) - 1];
+    return `${day} ${month} ${parts[0]}`;
+  };
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor={THEME.bg} />
+      <StatusBar barStyle="light-content" backgroundColor={PALETTE.bg} />
 
-      {/* HEADER PRINCIPAL */}
+      {/* CABEÇALHO EDITORIAL: Limpo, hierárquico e sem enfeites desnecessários */}
       <View style={styles.header}>
-        <View>
-          <View style={styles.headerBrandRow}>
-            <Ionicons name="calendar" size={20} color={THEME.primary} />
-            <Text style={styles.headerTitle}>DailyTrack</Text>
-          </View>
-          <Text style={styles.headerSubtitle}>1 música por dia • Seu streak diário</Text>
+        <View style={styles.headerMeta}>
+          <Text style={styles.brandTitle}>DailyTrack</Text>
+          <Text style={styles.brandSubtitle}>
+            {hasRegisteredToday ? 'Registro de hoje salvo' : 'Pendente para hoje'}
+          </Text>
         </View>
 
-        {/* BADGE DE STREAK EM DESTAQUE */}
-        <View style={styles.streakBadge}>
-          <Text style={styles.streakFire}>{streak.currentStreak > 0 ? '🔥' : '❄️'}</Text>
+        {/* METRICA DE STREAK: Design tipográfico focado no número */}
+        <View style={styles.streakIndicator}>
+          <View style={styles.streakDot} />
           <View>
-            <Text style={styles.streakNumber}>{streak.currentStreak} {streak.currentStreak === 1 ? 'dia' : 'dias'}</Text>
-            <Text style={styles.streakLabel}>Recorde: {streak.bestStreak} {streak.bestStreak === 1 ? 'dia' : 'dias'}</Text>
+            <Text style={styles.streakValue}>{streak.currentStreak}d</Text>
+            <Text style={styles.streakSub}>seq. atual</Text>
           </View>
         </View>
       </View>
 
-      {/* CONTEÚDO CONFORME A TAB ATIVA */}
+      {/* ABA 1: DIÁRIO (FEED) */}
       {currentTab === 'feed' && (
         <View style={styles.tabContent}>
-          {/* BARRA DE PESQUISA */}
-          <View style={styles.searchBar}>
-            <Ionicons name="search" size={18} color={THEME.textMuted} />
+          {/* BARRA DE PESQUISA INTEGRADA */}
+          <View style={styles.searchContainer}>
+            <Ionicons name="search" size={16} color={PALETTE.textMuted} />
             <TextInput
               style={styles.searchInput}
-              placeholder="Buscar por música, artista ou humor..."
-              placeholderTextColor={THEME.textSub}
+              placeholder="Buscar por faixa, artista ou reflexão..."
+              placeholderTextColor={PALETTE.textMuted}
               value={searchQuery}
               onChangeText={setSearchQuery}
             />
             {searchQuery ? (
-              <TouchableOpacity onPress={() => setSearchQuery('')}>
-                <Ionicons name="close-circle" size={18} color={THEME.textMuted} />
+              <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <Ionicons name="close-circle" size={16} color={PALETTE.textMuted} />
               </TouchableOpacity>
             ) : null}
           </View>
 
-          {/* FILTRO COMBINATÓRIO POR MÚLTIPLOS GÊNEROS */}
+          {/* FILTRO SUTIL DE GÊNEROS (quando existirem) */}
           {availableGenres.length > 0 && (
-            <View style={styles.genreFilterContainer}>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.genreScroll}>
+            <View style={styles.genresRow}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.genresContent}>
                 <TouchableOpacity
-                  style={[styles.genrePill, selectedGenres.length === 0 && styles.genrePillActive]}
+                  style={[styles.genreChip, selectedGenres.length === 0 && styles.genreChipSelected]}
                   onPress={() => setSelectedGenres([])}
                 >
-                  <Text style={[styles.genrePillText, selectedGenres.length === 0 && styles.genrePillTextActive]}>
-                    Todos os Gêneros
+                  <Text style={[styles.genreChipText, selectedGenres.length === 0 && styles.genreChipTextSelected]}>
+                    Todos
                   </Text>
                 </TouchableOpacity>
 
@@ -444,15 +444,10 @@ export default function App() {
                   return (
                     <TouchableOpacity
                       key={g}
-                      style={[styles.genrePill, isSelected && styles.genrePillActive]}
+                      style={[styles.genreChip, isSelected && styles.genreChipSelected]}
                       onPress={() => toggleGenreFilter(g)}
                     >
-                      <Ionicons
-                        name={isSelected ? "checkbox" : "square-outline"}
-                        size={14}
-                        color={isSelected ? "#fff" : THEME.textMuted}
-                      />
-                      <Text style={[styles.genrePillText, isSelected && styles.genrePillTextActive]}>
+                      <Text style={[styles.genreChipText, isSelected && styles.genreChipTextSelected]}>
                         {g}
                       </Text>
                     </TouchableOpacity>
@@ -462,78 +457,94 @@ export default function App() {
             </View>
           )}
 
-          {/* LISTA DE REGISTROS (FEED) */}
+          {/* FEED COM LAYOUT EDITORIAL (Menos cara de card flutuante, mais lista autoral) */}
           <FlatList
             data={filteredRecords}
             keyExtractor={item => item.id}
-            contentContainerStyle={styles.listContainer}
+            contentContainerStyle={styles.feedScroll}
             ListEmptyComponent={
-              <View style={styles.emptyContainer}>
-                <View style={styles.emptyIconCircle}>
-                  <Ionicons name="musical-notes" size={40} color={THEME.primary} />
-                </View>
-                <Text style={styles.emptyText}>
-                  {searchQuery || selectedGenres.length > 0 ? 'Nenhum resultado para os filtros' : 'Nenhum registro ainda'}
+              <View style={styles.emptyFeed}>
+                <Ionicons name="disc-outline" size={38} color={PALETTE.textMuted} />
+                <Text style={styles.emptyTitle}>
+                  {searchQuery || selectedGenres.length > 0 ? 'Nenhuma entrada encontrada' : 'O diário está vazio'}
                 </Text>
-                <Text style={styles.emptySubtext}>
+                <Text style={styles.emptyDesc}>
                   {searchQuery || selectedGenres.length > 0
-                    ? `Nenhuma música encontrada com os filtros selecionados. Tente limpar ou redefinir.`
-                    : 'Cadastre sua primeira música com a API e registre o seu dia para começar seu streak!'}
+                    ? 'Tente ajustar os filtros ou redefinir a busca.'
+                    : 'Pesquise uma faixa online ou adicione manualmente para começar a registrar sua escuta.'}
                 </Text>
                 {!searchQuery && selectedGenres.length === 0 && (
                   <TouchableOpacity
-                    style={styles.emptyButton}
+                    style={styles.actionButtonPrimary}
                     onPress={() => setMusicModalVisible(true)}
                   >
-                    <Ionicons name="add-circle" size={20} color="#fff" />
-                    <Text style={styles.emptyButtonText}>Cadastrar Primeira Música</Text>
+                    <Ionicons name="add" size={18} color="#fff" />
+                    <Text style={styles.actionButtonPrimaryText}>Buscar primeira música</Text>
                   </TouchableOpacity>
                 )}
               </View>
             }
             renderItem={({ item }) => (
-              <View style={styles.card}>
+              <View style={styles.feedEntry}>
+                {/* Capa em proporção precisa de vinil */}
                 <Image
                   source={{ uri: item.musica?.capa_url || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80' }}
-                  style={styles.cardImage}
+                  style={styles.coverThumbnail}
                 />
-                <View style={styles.cardBody}>
-                  <View style={styles.cardHeader}>
-                    <Text style={styles.cardDate}>{item.data}</Text>
-                    <View style={styles.moodChip}>
-                      <Text style={styles.moodEmoji}>{MOOD_EMOJIS[item.humor] || '🎵'}</Text>
-                      <Text style={styles.moodText}>{item.humor}</Text>
+
+                <View style={styles.entryDetails}>
+                  <View style={styles.entryHeader}>
+                    <Text style={styles.entryDate}>{formatDisplayDate(item.data)}</Text>
+                    <View style={styles.moodBadge}>
+                      <Ionicons
+                        name={MOOD_ICONS[item.humor] || 'ellipse-outline'}
+                        size={11}
+                        color={PALETTE.textSecondary}
+                      />
+                      <Text style={styles.moodLabel}>{item.humor}</Text>
                     </View>
                   </View>
 
-                  <Text style={styles.musicTitle} numberOfLines={1}>
-                    {item.musica?.titulo || 'Música Desconhecida'}
+                  <Text style={styles.trackTitle} numberOfLines={1}>
+                    {item.musica?.titulo}
                   </Text>
-                  <Text style={styles.musicArtist} numberOfLines={1}>
-                    {item.musica?.artista || 'Artista Desconhecido'} {item.musica?.genero ? `• ${item.musica.genero}` : ''}
+                  <Text style={styles.trackArtist} numberOfLines={1}>
+                    {item.musica?.artista} {item.musica?.genero ? `— ${item.musica.genero}` : ''}
                   </Text>
 
                   {item.comentario ? (
-                    <Text style={styles.cardComment} numberOfLines={2}>
-                      "{item.comentario}"
+                    <Text style={styles.entryComment} numberOfLines={3}>
+                      {item.comentario}
                     </Text>
                   ) : null}
 
-                  {/* AÇÕES: COMPARTILHAR (STORY), EDITAR E EXCLUIR */}
-                  <View style={styles.cardActions}>
-                    <TouchableOpacity style={styles.actionBtn} onPress={() => handleShareRecord(item)}>
-                      <Ionicons name="share-social-outline" size={15} color="#38bdf8" />
-                      <Text style={[styles.actionBtnText, { color: '#38bdf8' }]}>Story</Text>
+                  {/* Ações discretas no rodapé da entrada */}
+                  <View style={styles.entryActions}>
+                    <TouchableOpacity
+                      style={styles.textAction}
+                      onPress={() => handleShareRecord(item)}
+                      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    >
+                      <Ionicons name="share-outline" size={13} color={PALETTE.textSecondary} />
+                      <Text style={styles.textActionLabel}>Compartilhar</Text>
                     </TouchableOpacity>
 
-                    <TouchableOpacity style={styles.actionBtn} onPress={() => handleOpenEditRecord(item)}>
-                      <Ionicons name="pencil-outline" size={15} color={THEME.primary} />
-                      <Text style={styles.actionBtnText}>Editar</Text>
+                    <TouchableOpacity
+                      style={styles.textAction}
+                      onPress={() => handleOpenEditRecord(item)}
+                      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    >
+                      <Ionicons name="pencil-outline" size={13} color={PALETTE.textSecondary} />
+                      <Text style={styles.textActionLabel}>Editar</Text>
                     </TouchableOpacity>
 
-                    <TouchableOpacity style={styles.actionBtn} onPress={() => handleDeleteRecord(item)}>
-                      <Ionicons name="trash-outline" size={15} color="#94a3b8" />
-                      <Text style={[styles.actionBtnText, { color: '#94a3b8' }]}>Excluir</Text>
+                    <TouchableOpacity
+                      style={styles.textAction}
+                      onPress={() => handleDeleteRecord(item)}
+                      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    >
+                      <Ionicons name="trash-outline" size={13} color={PALETTE.textMuted} />
+                      <Text style={[styles.textActionLabel, { color: PALETTE.textMuted }]}>Excluir</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -543,30 +554,39 @@ export default function App() {
         </View>
       )}
 
+      {/* ABA 2: MURAL VISUAL */}
       {currentTab === 'mural' && (
         <View style={styles.tabContent}>
-          <Text style={styles.sectionHeader}>Mural Visual de Capas (1 por dia)</Text>
+          <View style={styles.subHeader}>
+            <Text style={styles.subHeaderTitle}>Linha Visual</Text>
+            <Text style={styles.subHeaderDesc}>Uma capa por dia arquivada cronologicamente</Text>
+          </View>
+
           <FlatList
             data={records}
             numColumns={3}
             keyExtractor={item => item.id}
             contentContainerStyle={styles.muralGrid}
             ListEmptyComponent={
-              <View style={styles.emptyContainer}>
-                <Ionicons name="grid-outline" size={48} color={THEME.textSub} />
-                <Text style={styles.emptyText}>Mural Vazio</Text>
-                <Text style={styles.emptySubtext}>Suas capas diárias aparecerão aqui conforme você for registrando suas músicas.</Text>
+              <View style={styles.emptyFeed}>
+                <Ionicons name="grid-outline" size={32} color={PALETTE.textMuted} />
+                <Text style={styles.emptyTitle}>Nenhuma capa no arquivo</Text>
+                <Text style={styles.emptyDesc}>Conforme você registrar suas músicas diárias, sua parede sonora será construída aqui.</Text>
               </View>
             }
             renderItem={({ item }) => (
-              <TouchableOpacity style={styles.muralItem} onPress={() => handleOpenEditRecord(item)}>
+              <TouchableOpacity
+                style={styles.muralTile}
+                onPress={() => handleOpenEditRecord(item)}
+                activeOpacity={0.8}
+              >
                 <Image
                   source={{ uri: item.musica?.capa_url || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80' }}
                   style={styles.muralImage}
                 />
-                <View style={styles.muralOverlay}>
-                  <Text style={styles.muralDate}>{item.data.substring(5)}</Text>
-                  <Text style={styles.muralMood}>{MOOD_EMOJIS[item.humor]}</Text>
+                <View style={styles.muralMeta}>
+                  <Text style={styles.muralDateText}>{item.data.slice(5)}</Text>
+                  <Ionicons name={MOOD_ICONS[item.humor] || 'ellipse-outline'} size={10} color="#fff" />
                 </View>
               </TouchableOpacity>
             )}
@@ -574,206 +594,217 @@ export default function App() {
         </View>
       )}
 
+      {/* ABA 3: PERFIL E AJUSTES */}
       {currentTab === 'profile' && (
-        <ScrollView style={styles.tabContent}>
-          <View style={styles.profileCard}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>
+        <ScrollView style={styles.tabContent} contentContainerStyle={styles.profileContainer}>
+          <View style={styles.profileIdentity}>
+            <View style={styles.profileAvatar}>
+              <Text style={styles.profileAvatarInitial}>
                 {currentUser?.nome ? currentUser.nome.charAt(0).toUpperCase() : 'U'}
               </Text>
             </View>
-            <Text style={styles.profileName}>{currentUser?.nome || 'Usuário'}</Text>
-            <Text style={styles.profileEmail}>{currentUser?.email || 'email@diariomusical.app'}</Text>
-
-            <TouchableOpacity style={styles.editProfilePill} onPress={() => setProfileModalVisible(true)}>
-              <Ionicons name="create-outline" size={14} color={THEME.primary} />
-              <Text style={styles.editProfilePillText}>Editar Perfil e Email</Text>
+            <View style={styles.profileIdentityTexts}>
+              <Text style={styles.profileUserName}>{currentUser?.nome || 'Usuário'}</Text>
+              <Text style={styles.profileUserEmail}>{currentUser?.email || 'email@diariomusical.app'}</Text>
+            </View>
+            <TouchableOpacity
+              style={styles.profileEditButton}
+              onPress={() => setProfileModalVisible(true)}
+            >
+              <Text style={styles.profileEditButtonText}>Editar</Text>
             </TouchableOpacity>
+          </View>
 
-            <View style={styles.statsRow}>
-              <View style={styles.statBox}>
-                <Text style={styles.statValue}>{streak.totalDays}</Text>
-                <Text style={styles.statLabel}>Dias Gravados</Text>
-              </View>
-              <View style={styles.statBox}>
-                <Text style={[styles.statValue, { color: THEME.primary }]}>{streak.currentStreak}</Text>
-                <Text style={styles.statLabel}>Streak Atual</Text>
-              </View>
-              <View style={styles.statBox}>
-                <Text style={[styles.statValue, { color: '#ffb703' }]}>{streak.bestStreak}</Text>
-                <Text style={styles.statLabel}>Recorde Pessoal</Text>
-              </View>
+          {/* RESUMO ESTATÍSTICO DIÁRIO */}
+          <View style={styles.statsPanel}>
+            <View style={styles.statMetric}>
+              <Text style={styles.statNumber}>{streak.totalDays}</Text>
+              <Text style={styles.statDescription}>Dias salvos</Text>
+            </View>
+            <View style={styles.statMetricDivider} />
+            <View style={styles.statMetric}>
+              <Text style={[styles.statNumber, { color: PALETTE.primary }]}>{streak.currentStreak}d</Text>
+              <Text style={styles.statDescription}>Sequência ativa</Text>
+            </View>
+            <View style={styles.statMetricDivider} />
+            <View style={styles.statMetric}>
+              <Text style={styles.statNumber}>{streak.bestStreak}d</Text>
+              <Text style={styles.statDescription}>Melhor marca</Text>
             </View>
           </View>
 
-          {/* CARD DE NOTIFICAÇÕES E LEMBRETE DIÁRIO */}
-          <View style={styles.sectionCard}>
-            <View style={styles.reminderHeader}>
-              <View style={styles.reminderInfo}>
-                <Ionicons name="notifications" size={20} color={isReminderOn ? THEME.primary : THEME.textSub} />
-                <Text style={styles.sectionTitle}>Lembrete Diário (20:00)</Text>
-              </View>
-              <TouchableOpacity
-                style={[styles.toggleBtn, isReminderOn && styles.toggleBtnActive]}
-                onPress={handleToggleReminder}
-              >
-                <Text style={[styles.toggleBtnText, isReminderOn && styles.toggleBtnTextActive]}>
-                  {isReminderOn ? 'Ativado' : 'Desativado'}
-                </Text>
-              </TouchableOpacity>
+          {/* CONFIGURAÇÃO DE LEMBRETE */}
+          <View style={styles.preferenceRow}>
+            <View style={styles.preferenceTextGroup}>
+              <Text style={styles.preferenceLabel}>Lembrete noturno</Text>
+              <Text style={styles.preferenceSub}>Alerta diário às 20:00 para manter a consistência da sequência.</Text>
             </View>
-            <Text style={styles.sectionDesc}>
-              Receba um alerta amigável todas as noites para não esquecer de registrar sua faixa do dia e proteger seu streak.
-            </Text>
+            <TouchableOpacity
+              style={[styles.switchButton, isReminderOn && styles.switchButtonActive]}
+              onPress={handleToggleReminder}
+            >
+              <View style={[styles.switchThumb, isReminderOn && styles.switchThumbActive]} />
+            </TouchableOpacity>
           </View>
 
-          <View style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>Regras de Negócio do Streak</Text>
-            <Text style={styles.sectionDesc}>
-              • O streak conta apenas por <Text style={{ fontWeight: 'bold', color: THEME.accentCream }}>dia</Text>.{'\n'}
-              • Apenas <Text style={{ fontWeight: 'bold', color: THEME.accentCream }}>1 música por dia</Text> é permitida por usuário.{'\n'}
-              • Dias consecutivos somam; um dia sem registrar reseta a sequência atual.{'\n'}
-              • Seu maior streak já alcançado fica sempre salvo como <Text style={{ fontWeight: 'bold', color: THEME.accentCream }}>Recorde Pessoal</Text>.
+          {/* ACESSO AO CATÁLOGO COMPLETO */}
+          <View style={styles.catalogSection}>
+            <Text style={styles.catalogTitle}>Catálogo Musical</Text>
+            <Text style={styles.catalogDesc}>
+              {musics.length} {musics.length === 1 ? 'faixa cadastrada' : 'faixas cadastradas'} no seu acervo pessoal.
             </Text>
-            <TouchableOpacity style={styles.outlineButton} onPress={() => setMusicModalVisible(true)}>
-              <Ionicons name="add-circle-outline" size={18} color={THEME.primary} />
-              <Text style={styles.outlineButtonText}>Buscar Músicas na API Pública</Text>
+            <TouchableOpacity
+              style={styles.catalogAddButton}
+              onPress={() => setMusicModalVisible(true)}
+            >
+              <Ionicons name="search" size={15} color={PALETTE.cream} />
+              <Text style={styles.catalogAddButtonText}>Pesquisar e cadastrar faixas online</Text>
             </TouchableOpacity>
           </View>
         </ScrollView>
       )}
 
-      {/* BOTÃO FLUTUANTE DE NOVO REGISTRO */}
+      {/* BOTÃO DE AÇÃO PRINCIPAL (Fixo inferior, discreto com texto + ícone) */}
       {currentTab === 'feed' && (
-        <TouchableOpacity style={styles.fab} onPress={handleOpenNewRecord}>
-          <Ionicons name="add" size={28} color="#fff" />
+        <TouchableOpacity
+          style={styles.floatingAction}
+          onPress={handleOpenNewRecord}
+          activeOpacity={0.85}
+        >
+          <Ionicons name="add" size={18} color="#ffffff" />
+          <Text style={styles.floatingActionText}>Registrar hoje</Text>
         </TouchableOpacity>
       )}
 
-      {/* BOTTOM NAVIGATION BAR */}
-      <View style={styles.bottomNav}>
-        <TouchableOpacity
-          style={styles.navItem}
-          onPress={() => setCurrentTab('feed')}
-        >
+      {/* NAVEGAÇÃO INFERIOR: Barra sóbria de 3 abas */}
+      <View style={styles.tabBar}>
+        <TouchableOpacity style={styles.tabBarItem} onPress={() => setCurrentTab('feed')}>
           <Ionicons
-            name={currentTab === 'feed' ? 'calendar' : 'calendar-outline'}
-            size={22}
-            color={currentTab === 'feed' ? THEME.primary : THEME.textSub}
+            name={currentTab === 'feed' ? 'book' : 'book-outline'}
+            size={19}
+            color={currentTab === 'feed' ? PALETTE.cream : PALETTE.textMuted}
           />
-          <Text style={[styles.navText, currentTab === 'feed' && styles.navTextActive]}>Diário</Text>
+          <Text style={[styles.tabBarLabel, currentTab === 'feed' && styles.tabBarLabelActive]}>
+            Diário
+          </Text>
         </TouchableOpacity>
 
-        <TouchableOpacity
-          style={styles.navItem}
-          onPress={() => setCurrentTab('mural')}
-        >
+        <TouchableOpacity style={styles.tabBarItem} onPress={() => setCurrentTab('mural')}>
           <Ionicons
             name={currentTab === 'mural' ? 'grid' : 'grid-outline'}
-            size={22}
-            color={currentTab === 'mural' ? THEME.primary : THEME.textSub}
+            size={19}
+            color={currentTab === 'mural' ? PALETTE.cream : PALETTE.textMuted}
           />
-          <Text style={[styles.navText, currentTab === 'mural' && styles.navTextActive]}>Mural</Text>
+          <Text style={[styles.tabBarLabel, currentTab === 'mural' && styles.tabBarLabelActive]}>
+            Mural
+          </Text>
         </TouchableOpacity>
 
-        <TouchableOpacity
-          style={styles.navItem}
-          onPress={() => setCurrentTab('profile')}
-        >
+        <TouchableOpacity style={styles.tabBarItem} onPress={() => setCurrentTab('profile')}>
           <Ionicons
             name={currentTab === 'profile' ? 'person' : 'person-outline'}
-            size={22}
-            color={currentTab === 'profile' ? THEME.primary : THEME.textSub}
+            size={19}
+            color={currentTab === 'profile' ? PALETTE.cream : PALETTE.textMuted}
           />
-          <Text style={[styles.navText, currentTab === 'profile' && styles.navTextActive]}>Perfil</Text>
+          <Text style={[styles.tabBarLabel, currentTab === 'profile' && styles.tabBarLabelActive]}>
+            Perfil
+          </Text>
         </TouchableOpacity>
       </View>
 
-      {/* MODAL: NOVO / EDITAR REGISTRO DIÁRIO */}
+      {/* MODAL: NOVO REGISTRO / EDIÇÃO */}
       <Modal visible={recordModalVisible} animationType="slide" transparent>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
+          style={styles.modalBackdrop}
         >
-          <View style={styles.modalContent}>
+          <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
+              <Text style={styles.modalHeading}>
                 {editingRecord ? 'Editar Registro' : 'Registrar Música do Dia'}
               </Text>
               <TouchableOpacity onPress={() => setRecordModalVisible(false)}>
-                <Ionicons name="close" size={24} color={THEME.textMuted} />
+                <Ionicons name="close" size={20} color={PALETTE.textSecondary} />
               </TouchableOpacity>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <Text style={styles.inputLabel}>Data do Registro (AAAA-MM-DD):</Text>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 20 }}>
+              <Text style={styles.fieldLabel}>Data</Text>
               <TextInput
-                style={styles.textInput}
+                style={styles.inputField}
                 value={selectedDate}
                 onChangeText={setSelectedDate}
-                placeholder="Ex: 2026-11-29"
-                placeholderTextColor={THEME.textSub}
+                placeholder="AAAA-MM-DD"
+                placeholderTextColor={PALETTE.textMuted}
               />
 
-              <View style={styles.labelRow}>
-                <Text style={styles.inputLabel}>Música Escolhida:</Text>
+              <View style={styles.fieldLabelRow}>
+                <Text style={styles.fieldLabel}>Música Selecionada</Text>
                 <TouchableOpacity onPress={() => setMusicModalVisible(true)}>
-                  <Text style={styles.linkText}>+ Buscar na API</Text>
+                  <Text style={styles.fieldLink}>+ Buscar online</Text>
                 </TouchableOpacity>
               </View>
 
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.musicSelectorScroll}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.pickerTrackScroll}>
                 {musics.map(m => {
                   const isSelected = m.id === selectedMusicId;
                   return (
                     <TouchableOpacity
                       key={m.id}
-                      style={[styles.musicChip, isSelected && styles.musicChipSelected]}
+                      style={[styles.pickerTrackItem, isSelected && styles.pickerTrackItemSelected]}
                       onPress={() => setSelectedMusicId(m.id)}
                     >
-                      <Image source={{ uri: m.capa_url }} style={styles.musicChipCover} />
-                      <View>
-                        <Text style={[styles.musicChipTitle, isSelected && styles.musicChipTextSelected]} numberOfLines={1}>
+                      <Image source={{ uri: m.capa_url }} style={styles.pickerTrackThumb} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.pickerTrackTitle, isSelected && { color: PALETTE.cream }]} numberOfLines={1}>
                           {m.titulo}
                         </Text>
-                        <Text style={styles.musicChipArtist} numberOfLines={1}>{m.artista}</Text>
+                        <Text style={styles.pickerTrackArtist} numberOfLines={1}>
+                          {m.artista}
+                        </Text>
                       </View>
                     </TouchableOpacity>
                   );
                 })}
               </ScrollView>
 
-              <Text style={styles.inputLabel}>Como essa música define seu dia? (Humor)</Text>
-              <View style={styles.moodGrid}>
+              <Text style={styles.fieldLabel}>Humor da Escuta</Text>
+              <View style={styles.moodSelectorGrid}>
                 {MOODS.map(m => {
                   const isSelected = selectedMood === m;
                   return (
                     <TouchableOpacity
                       key={m}
-                      style={[styles.moodOption, isSelected && styles.moodOptionSelected]}
+                      style={[styles.moodSelectorItem, isSelected && styles.moodSelectorItemSelected]}
                       onPress={() => setSelectedMood(m)}
                     >
-                      <Text style={styles.moodOptionEmoji}>{MOOD_EMOJIS[m]}</Text>
-                      <Text style={[styles.moodOptionText, isSelected && styles.moodOptionTextSelected]}>{m}</Text>
+                      <Ionicons
+                        name={MOOD_ICONS[m]}
+                        size={14}
+                        color={isSelected ? '#ffffff' : PALETTE.textSecondary}
+                      />
+                      <Text style={[styles.moodSelectorText, isSelected && styles.moodSelectorTextSelected]}>
+                        {m}
+                      </Text>
                     </TouchableOpacity>
                   );
                 })}
               </View>
 
-              <Text style={styles.inputLabel}>Comentário / Reflexão:</Text>
+              <Text style={styles.fieldLabel}>Anotação Pessoal (Opcional)</Text>
               <TextInput
-                style={[styles.textInput, styles.textArea]}
+                style={[styles.inputField, styles.inputFieldMultiline]}
                 value={comment}
                 onChangeText={setComment}
-                placeholder="Por que você escolheu essa música hoje? O que sentiu ao ouvir?"
-                placeholderTextColor={THEME.textSub}
+                placeholder="O que essa música despertou no seu dia?"
+                placeholderTextColor={PALETTE.textMuted}
                 multiline
                 numberOfLines={3}
               />
 
-              <TouchableOpacity style={styles.primaryButton} onPress={handleSaveRecord}>
-                <Text style={styles.primaryButtonText}>
-                  {editingRecord ? 'Atualizar Registro' : 'Salvar Música de Hoje'}
+              <TouchableOpacity style={styles.buttonSubmit} onPress={handleSaveRecord}>
+                <Text style={styles.buttonSubmitText}>
+                  {editingRecord ? 'Atualizar entrada' : 'Salvar no diário'}
                 </Text>
               </TouchableOpacity>
             </ScrollView>
@@ -781,144 +812,135 @@ export default function App() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* MODAL: BUSCA NA API PÚBLICA DE MÚSICA & CADASTRO */}
+      {/* MODAL: BUSCA ONLINE VIA API PÚBLICA */}
       <Modal visible={musicModalVisible} animationType="slide" transparent>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
+          style={styles.modalBackdrop}
         >
-          <View style={styles.modalContent}>
+          <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Buscar Música Online (API Pública)</Text>
+              <Text style={styles.modalHeading}>Buscar Faixa Online</Text>
               <TouchableOpacity onPress={() => setMusicModalVisible(false)}>
-                <Ionicons name="close" size={24} color={THEME.textMuted} />
+                <Ionicons name="close" size={20} color={PALETTE.textSecondary} />
               </TouchableOpacity>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false}>
-              {/* CAMPO DE BUSCA NA API */}
-              <Text style={styles.inputLabel}>Pesquisar por Título ou Artista:</Text>
-              <View style={styles.apiSearchBar}>
-                <Ionicons name="cloud-search-outline" size={18} color={THEME.primary} />
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
+              <View style={styles.apiSearchField}>
+                <Ionicons name="search" size={16} color={PALETTE.textMuted} />
                 <TextInput
                   style={styles.apiSearchInput}
-                  placeholder="Ex: Coldplay, Queen, Alok, Matuê..."
-                  placeholderTextColor={THEME.textSub}
+                  placeholder="Nome da música ou artista..."
+                  placeholderTextColor={PALETTE.textMuted}
                   value={apiSearchQuery}
                   onChangeText={handleSearchMusicApi}
+                  autoCorrect={false}
                 />
-                {isSearchingApi && <ActivityIndicator size="small" color={THEME.primary} />}
+                {isSearchingApi && <ActivityIndicator size="small" color={PALETTE.primary} />}
               </View>
 
-              {/* RESULTADOS DA API PÚBLICA */}
               {apiSearchResults.length > 0 && (
-                <View style={styles.apiResultsBox}>
-                  <Text style={styles.apiResultsHeader}>Toque para preencher automaticamente:</Text>
-                  {apiSearchResults.map((res, index) => (
+                <View style={styles.apiResultContainer}>
+                  <Text style={styles.apiResultNotice}>Resultados encontrados:</Text>
+                  {apiSearchResults.map((res, idx) => (
                     <TouchableOpacity
-                      key={index}
-                      style={styles.apiResultItem}
+                      key={idx}
+                      style={styles.apiResultRow}
                       onPress={() => handleSelectApiMusic(res)}
                     >
-                      <Image source={{ uri: res.capa_url }} style={styles.apiResultImage} />
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.apiResultTitle} numberOfLines={1}>{res.titulo}</Text>
-                        <Text style={styles.apiResultArtist} numberOfLines={1}>{res.artista} • {res.genero}</Text>
+                      <Image source={{ uri: res.capa_url }} style={styles.apiResultThumb} />
+                      <View style={{ flex: 1, paddingRight: 8 }}>
+                        <Text style={styles.apiResultSong} numberOfLines={1}>{res.titulo}</Text>
+                        <Text style={styles.apiResultMeta} numberOfLines={1}>{res.artista} • {res.genero}</Text>
                       </View>
-                      <Ionicons name="download-outline" size={18} color={THEME.primary} />
+                      <Text style={styles.apiSelectBadge}>Usar</Text>
                     </TouchableOpacity>
                   ))}
                 </View>
               )}
 
-              <Text style={[styles.inputLabel, { marginTop: 16 }]}>Título da Música *</Text>
+              <Text style={[styles.fieldLabel, { marginTop: 18 }]}>Título da Faixa *</Text>
               <TextInput
-                style={styles.textInput}
+                style={styles.inputField}
                 value={musicTitle}
                 onChangeText={setMusicTitle}
-                placeholder="Ex: Hotel California"
-                placeholderTextColor={THEME.textSub}
+                placeholder="Ex: Paranoid Android"
+                placeholderTextColor={PALETTE.textMuted}
               />
 
-              <Text style={styles.inputLabel}>Artista / Banda *</Text>
+              <Text style={styles.fieldLabel}>Artista ou Banda *</Text>
               <TextInput
-                style={styles.textInput}
+                style={styles.inputField}
                 value={musicArtist}
                 onChangeText={setMusicArtist}
-                placeholder="Ex: Eagles"
-                placeholderTextColor={THEME.textSub}
+                placeholder="Ex: Radiohead"
+                placeholderTextColor={PALETTE.textMuted}
               />
 
-              <Text style={styles.inputLabel}>Gênero Musical</Text>
+              <Text style={styles.fieldLabel}>Gênero</Text>
               <TextInput
-                style={styles.textInput}
+                style={styles.inputField}
                 value={musicGenre}
                 onChangeText={setMusicGenre}
-                placeholder="Ex: Classic Rock"
-                placeholderTextColor={THEME.textSub}
+                placeholder="Ex: Alternative Rock"
+                placeholderTextColor={PALETTE.textMuted}
               />
 
-              <Text style={styles.inputLabel}>URL da Capa do Álbum (HD)</Text>
+              <Text style={styles.fieldLabel}>URL da Capa do Álbum</Text>
               <TextInput
-                style={styles.textInput}
+                style={styles.inputField}
                 value={musicCover}
                 onChangeText={setMusicCover}
                 placeholder="https://..."
-                placeholderTextColor={THEME.textSub}
+                placeholderTextColor={PALETTE.textMuted}
               />
 
-              {musicCover ? (
-                <View style={styles.coverPreviewContainer}>
-                  <Text style={styles.coverPreviewLabel}>Pré-visualização da Capa:</Text>
-                  <Image source={{ uri: musicCover }} style={styles.coverPreviewImage} />
-                </View>
-              ) : null}
-
-              <TouchableOpacity style={styles.primaryButton} onPress={handleSaveMusic}>
-                <Text style={styles.primaryButtonText}>Salvar Música no Catálogo</Text>
+              <TouchableOpacity style={styles.buttonSubmit} onPress={handleSaveMusic}>
+                <Text style={styles.buttonSubmitText}>Adicionar ao catálogo</Text>
               </TouchableOpacity>
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* MODAL: EDITAR PERFIL E EMAIL */}
+      {/* MODAL: EDITAR PERFIL */}
       <Modal visible={profileModalVisible} animationType="slide" transparent>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
+          style={styles.modalBackdrop}
         >
-          <View style={styles.modalContent}>
+          <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Editar Dados do Usuário</Text>
+              <Text style={styles.modalHeading}>Dados do Usuário</Text>
               <TouchableOpacity onPress={() => setProfileModalVisible(false)}>
-                <Ionicons name="close" size={24} color={THEME.textMuted} />
+                <Ionicons name="close" size={20} color={PALETTE.textSecondary} />
               </TouchableOpacity>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <Text style={styles.inputLabel}>Nome Completo *</Text>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
+              <Text style={styles.fieldLabel}>Nome *</Text>
               <TextInput
-                style={styles.textInput}
+                style={styles.inputField}
                 value={profileName}
                 onChangeText={setProfileName}
                 placeholder="Seu nome"
-                placeholderTextColor={THEME.textSub}
+                placeholderTextColor={PALETTE.textMuted}
               />
 
-              <Text style={styles.inputLabel}>Endereço de Email (Único) *</Text>
+              <Text style={styles.fieldLabel}>E-mail *</Text>
               <TextInput
-                style={styles.textInput}
+                style={styles.inputField}
                 value={profileEmail}
                 onChangeText={setProfileEmail}
-                placeholder="exemplo@email.com"
-                placeholderTextColor={THEME.textSub}
+                placeholder="nome@dominio.com"
+                placeholderTextColor={PALETTE.textMuted}
                 autoCapitalize="none"
                 keyboardType="email-address"
               />
 
-              <TouchableOpacity style={styles.primaryButton} onPress={handleSaveProfile}>
-                <Text style={styles.primaryButtonText}>Salvar Alterações</Text>
+              <TouchableOpacity style={styles.buttonSubmit} onPress={handleSaveProfile}>
+                <Text style={styles.buttonSubmitText}>Salvar alterações</Text>
               </TouchableOpacity>
             </ScrollView>
           </View>
@@ -931,7 +953,7 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: THEME.bg,
+    backgroundColor: PALETTE.bg,
   },
   header: {
     flexDirection: 'row',
@@ -939,476 +961,504 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 20,
     paddingTop: 16,
-    paddingBottom: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: THEME.border,
+    paddingBottom: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: PALETTE.border,
   },
-  headerBrandRow: {
+  headerMeta: {
+    gap: 2,
+  },
+  brandTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: PALETTE.cream,
+    letterSpacing: -0.5,
+  },
+  brandSubtitle: {
+    fontSize: 12,
+    color: PALETTE.textMuted,
+    fontWeight: '400',
+  },
+  streakIndicator: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-  headerTitle: {
-    fontSize: 22,
-    fontWeight: 'bold',
-    color: THEME.textMain,
-    letterSpacing: 0.5,
-  },
-  headerSubtitle: {
-    fontSize: 12,
-    color: THEME.textMuted,
-    marginTop: 2,
-  },
-  streakBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: THEME.surfaceCard,
-    borderWidth: 1.5,
-    borderColor: THEME.primary,
-    borderRadius: 20,
-    paddingVertical: 6,
+    backgroundColor: PALETTE.surface,
+    paddingVertical: 5,
     paddingHorizontal: 12,
-    gap: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
   },
-  streakFire: {
-    fontSize: 18,
+  streakDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: PALETTE.primary,
   },
-  streakNumber: {
-    color: THEME.primary,
+  streakValue: {
     fontSize: 13,
-    fontWeight: 'bold',
+    fontWeight: '700',
+    color: PALETTE.cream,
+    lineHeight: 15,
   },
-  streakLabel: {
-    color: THEME.textMuted,
-    fontSize: 10,
+  streakSub: {
+    fontSize: 9,
+    color: PALETTE.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
   },
   tabContent: {
     flex: 1,
   },
-  searchBar: {
+  searchContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: THEME.surfaceCard,
+    backgroundColor: PALETTE.surface,
     marginHorizontal: 16,
-    marginTop: 14,
+    marginTop: 12,
     marginBottom: 8,
     paddingHorizontal: 12,
-    borderRadius: 12,
+    height: 38,
+    borderRadius: 8,
     borderWidth: 1,
-    borderColor: THEME.border,
+    borderColor: PALETTE.borderSubtle,
     gap: 8,
   },
   searchInput: {
     flex: 1,
-    height: 42,
-    color: THEME.textMain,
-    fontSize: 14,
+    color: PALETTE.cream,
+    fontSize: 13,
   },
-  genreFilterContainer: {
-    marginBottom: 8,
+  genresRow: {
+    marginBottom: 6,
   },
-  genreScroll: {
+  genresContent: {
     paddingHorizontal: 16,
-    gap: 8,
-  },
-  genrePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: THEME.surfaceCard,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: THEME.border,
     gap: 6,
   },
-  genrePillActive: {
-    backgroundColor: THEME.primary,
-    borderColor: THEME.primary,
+  genreChip: {
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 6,
+    backgroundColor: PALETTE.surface,
+    borderWidth: 1,
+    borderColor: PALETTE.borderSubtle,
   },
-  genrePillText: {
-    color: THEME.textMuted,
-    fontSize: 12,
+  genreChipSelected: {
+    backgroundColor: PALETTE.primarySoft,
+    borderColor: PALETTE.primary,
+  },
+  genreChipText: {
+    color: PALETTE.textSecondary,
+    fontSize: 11,
     fontWeight: '500',
   },
-  genrePillTextActive: {
-    color: '#ffffff',
-    fontWeight: 'bold',
+  genreChipTextSelected: {
+    color: PALETTE.cream,
+    fontWeight: '600',
   },
-  listContainer: {
+  feedScroll: {
     paddingHorizontal: 16,
-    paddingBottom: 85,
-    paddingTop: 4,
+    paddingTop: 8,
+    paddingBottom: 90,
   },
-  emptyContainer: {
+  emptyFeed: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 60,
+    paddingVertical: 80,
+    paddingHorizontal: 28,
   },
-  emptyIconCircle: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: THEME.primaryGlow,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-    borderWidth: 1.5,
-    borderColor: THEME.primary,
+  emptyTitle: {
+    color: PALETTE.cream,
+    fontSize: 16,
+    fontWeight: '600',
+    marginTop: 14,
+    letterSpacing: -0.3,
   },
-  emptyText: {
-    color: THEME.accentCream,
-    fontSize: 17,
-    fontWeight: 'bold',
-  },
-  emptySubtext: {
-    color: THEME.textMuted,
+  emptyDesc: {
+    color: PALETTE.textMuted,
     fontSize: 13,
     textAlign: 'center',
     marginTop: 6,
-    paddingHorizontal: 30,
     lineHeight: 18,
   },
-  emptyButton: {
+  actionButtonPrimary: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: THEME.primary,
-    paddingVertical: 12,
-    paddingHorizontal: 18,
-    borderRadius: 12,
-    marginTop: 20,
-    gap: 8,
-    shadowColor: THEME.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 6,
-    elevation: 4,
+    backgroundColor: PALETTE.primary,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    marginTop: 18,
+    gap: 6,
   },
-  emptyButtonText: {
+  actionButtonPrimaryText: {
     color: '#ffffff',
-    fontSize: 14,
-    fontWeight: 'bold',
+    fontSize: 13,
+    fontWeight: '600',
   },
-  card: {
+  feedEntry: {
     flexDirection: 'row',
-    backgroundColor: THEME.surfaceCard,
-    borderRadius: 14,
-    marginBottom: 14,
-    overflow: 'hidden',
+    backgroundColor: PALETTE.surface,
+    borderRadius: 8,
+    marginBottom: 12,
     borderWidth: 1,
-    borderColor: THEME.border,
+    borderColor: PALETTE.borderSubtle,
+    overflow: 'hidden',
   },
-  cardImage: {
-    width: 100,
+  coverThumbnail: {
+    width: 95,
     height: '100%',
-    minHeight: 110,
+    minHeight: 115,
+    backgroundColor: PALETTE.surfaceElevated,
   },
-  cardBody: {
+  entryDetails: {
     flex: 1,
     padding: 12,
+    justifyContent: 'space-between',
   },
-  cardHeader: {
+  entryHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 6,
+    marginBottom: 4,
   },
-  cardDate: {
-    color: THEME.textMuted,
-    fontSize: 12,
+  entryDate: {
+    color: PALETTE.textMuted,
+    fontSize: 11,
     fontWeight: '500',
+    letterSpacing: 0.3,
   },
-  moodChip: {
+  moodBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: THEME.surface,
-    paddingVertical: 3,
-    paddingHorizontal: 8,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: THEME.border,
     gap: 4,
+    paddingVertical: 2,
+    paddingHorizontal: 6,
+    borderRadius: 4,
+    backgroundColor: PALETTE.surfaceElevated,
   },
-  moodEmoji: {
-    fontSize: 12,
-  },
-  moodText: {
-    color: THEME.accentCream,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  musicTitle: {
-    color: THEME.textMain,
-    fontSize: 15,
-    fontWeight: 'bold',
-  },
-  musicArtist: {
-    color: THEME.primary,
-    fontSize: 13,
-    marginTop: 2,
+  moodLabel: {
+    color: PALETTE.textSecondary,
+    fontSize: 10,
     fontWeight: '500',
   },
-  cardComment: {
-    color: THEME.textMuted,
-    fontSize: 12,
-    fontStyle: 'italic',
-    marginTop: 6,
+  trackTitle: {
+    color: PALETTE.cream,
+    fontSize: 15,
+    fontWeight: '600',
+    letterSpacing: -0.2,
   },
-  cardActions: {
+  trackArtist: {
+    color: PALETTE.textSecondary,
+    fontSize: 12,
+    marginTop: 1,
+  },
+  entryComment: {
+    color: PALETTE.textMuted,
+    fontSize: 12,
+    marginTop: 6,
+    lineHeight: 16,
+    fontStyle: 'italic',
+  },
+  entryActions: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    alignItems: 'center',
     marginTop: 10,
     gap: 16,
   },
-  actionBtn: {
+  textAction: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
   },
-  actionBtnText: {
-    color: THEME.primary,
-    fontSize: 12,
-    fontWeight: '600',
+  textActionLabel: {
+    fontSize: 11,
+    color: PALETTE.textSecondary,
+    fontWeight: '500',
   },
-  sectionHeader: {
-    color: THEME.textMain,
+  subHeader: {
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 10,
+  },
+  subHeaderTitle: {
+    color: PALETTE.cream,
     fontSize: 18,
-    fontWeight: 'bold',
-    marginHorizontal: 16,
-    marginVertical: 14,
+    fontWeight: '700',
+    letterSpacing: -0.4,
+  },
+  subHeaderDesc: {
+    color: PALETTE.textMuted,
+    fontSize: 12,
+    marginTop: 2,
   },
   muralGrid: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 16,
     paddingBottom: 85,
   },
-  muralItem: {
+  muralTile: {
     flex: 1 / 3,
     aspectRatio: 1,
     margin: 4,
-    borderRadius: 10,
+    borderRadius: 6,
     overflow: 'hidden',
-    backgroundColor: THEME.surfaceCard,
-    borderWidth: 1,
-    borderColor: THEME.border,
+    backgroundColor: PALETTE.surface,
     position: 'relative',
+    borderWidth: 1,
+    borderColor: PALETTE.borderSubtle,
   },
   muralImage: {
     width: '100%',
     height: '100%',
   },
-  muralOverlay: {
+  muralMeta: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: 'rgba(14, 11, 16, 0.82)',
+    backgroundColor: 'rgba(12, 10, 13, 0.85)',
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'center',
     paddingHorizontal: 6,
-    paddingVertical: 4,
+    paddingVertical: 3,
   },
-  muralDate: {
-    color: THEME.textMain,
-    fontSize: 10,
+  muralDateText: {
+    color: PALETTE.cream,
+    fontSize: 9,
     fontWeight: '600',
   },
-  muralMood: {
-    fontSize: 10,
+  profileContainer: {
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 40,
+    gap: 20,
   },
-  profileCard: {
-    backgroundColor: THEME.surfaceCard,
-    margin: 16,
-    borderRadius: 16,
-    padding: 20,
+  profileIdentity: {
+    flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: THEME.border,
+    gap: 14,
+    paddingBottom: 18,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: PALETTE.border,
   },
-  avatar: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: THEME.primary,
+  profileAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: PALETTE.primarySoft,
+    borderWidth: 1,
+    borderColor: PALETTE.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 12,
-    borderWidth: 2,
-    borderColor: THEME.accentCream,
   },
-  avatarText: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    color: '#ffffff',
-  },
-  profileName: {
-    color: THEME.textMain,
+  profileAvatarInitial: {
+    color: PALETTE.cream,
     fontSize: 18,
-    fontWeight: 'bold',
+    fontWeight: '700',
   },
-  profileEmail: {
-    color: THEME.textMuted,
-    fontSize: 13,
-    marginTop: 2,
+  profileIdentityTexts: {
+    flex: 1,
   },
-  editProfilePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: THEME.surface,
-    paddingVertical: 5,
+  profileUserName: {
+    color: PALETTE.cream,
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+  },
+  profileUserEmail: {
+    color: PALETTE.textMuted,
+    fontSize: 12,
+    marginTop: 1,
+  },
+  profileEditButton: {
+    paddingVertical: 6,
     paddingHorizontal: 12,
-    borderRadius: 14,
+    borderRadius: 6,
+    backgroundColor: PALETTE.surface,
     borderWidth: 1,
-    borderColor: THEME.border,
-    marginTop: 10,
-    gap: 4,
+    borderColor: PALETTE.border,
   },
-  editProfilePillText: {
-    color: THEME.primary,
+  profileEditButtonText: {
+    color: PALETTE.cream,
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '500',
   },
-  statsRow: {
+  statsPanel: {
     flexDirection: 'row',
-    marginTop: 20,
-    width: '100%',
-    justifyContent: 'space-around',
-    borderTopWidth: 1,
-    borderTopColor: THEME.border,
-    paddingTop: 16,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: PALETTE.surface,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: PALETTE.borderSubtle,
   },
-  statBox: {
+  statMetric: {
+    flex: 1,
     alignItems: 'center',
   },
-  statValue: {
-    color: THEME.textMain,
-    fontSize: 20,
-    fontWeight: 'bold',
+  statMetricDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 24,
+    backgroundColor: PALETTE.border,
   },
-  statLabel: {
-    color: THEME.textMuted,
-    fontSize: 12,
+  statNumber: {
+    color: PALETTE.cream,
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  statDescription: {
+    color: PALETTE.textMuted,
+    fontSize: 10,
     marginTop: 2,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
   },
-  sectionCard: {
-    backgroundColor: THEME.surfaceCard,
-    marginHorizontal: 16,
-    marginBottom: 16,
-    borderRadius: 16,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: THEME.border,
-  },
-  reminderHeader: {
+  preferenceRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 6,
-  },
-  reminderInfo: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  toggleBtn: {
-    backgroundColor: THEME.surface,
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    backgroundColor: PALETTE.surface,
+    borderRadius: 8,
     borderWidth: 1,
-    borderColor: THEME.border,
+    borderColor: PALETTE.borderSubtle,
+    gap: 16,
   },
-  toggleBtnActive: {
-    backgroundColor: THEME.primary,
-    borderColor: THEME.primary,
+  preferenceTextGroup: {
+    flex: 1,
   },
-  toggleBtnText: {
-    color: THEME.textMuted,
-    fontSize: 11,
+  preferenceLabel: {
+    color: PALETTE.cream,
+    fontSize: 13,
     fontWeight: '600',
   },
-  toggleBtnTextActive: {
-    color: '#ffffff',
+  preferenceSub: {
+    color: PALETTE.textMuted,
+    fontSize: 11,
+    marginTop: 2,
+    lineHeight: 15,
   },
-  sectionTitle: {
-    color: THEME.textMain,
-    fontSize: 16,
-    fontWeight: 'bold',
+  switchButton: {
+    width: 38,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: PALETTE.surfaceElevated,
+    padding: 2,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
   },
-  sectionDesc: {
-    color: THEME.textMuted,
-    fontSize: 13,
-    marginTop: 6,
-    lineHeight: 20,
+  switchButtonActive: {
+    backgroundColor: PALETTE.primary,
+    borderColor: PALETTE.primary,
   },
-  outlineButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1.5,
-    borderColor: THEME.primary,
-    borderRadius: 12,
-    paddingVertical: 12,
-    marginTop: 16,
-    backgroundColor: THEME.primaryGlow,
-    gap: 8,
+  switchThumb: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: PALETTE.textSecondary,
   },
-  outlineButtonText: {
-    color: THEME.primary,
+  switchThumbActive: {
+    backgroundColor: '#ffffff',
+    alignSelf: 'flex-end',
+  },
+  catalogSection: {
+    backgroundColor: PALETTE.surface,
+    padding: 16,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: PALETTE.borderSubtle,
+  },
+  catalogTitle: {
+    color: PALETTE.cream,
     fontSize: 14,
     fontWeight: '600',
   },
-  fab: {
-    position: 'absolute',
-    right: 20,
-    bottom: 80,
-    backgroundColor: THEME.primary,
-    width: 58,
-    height: 58,
-    borderRadius: 29,
+  catalogDesc: {
+    color: PALETTE.textMuted,
+    fontSize: 12,
+    marginTop: 4,
+  },
+  catalogAddButton: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: THEME.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.45,
-    shadowRadius: 8,
-    elevation: 8,
+    backgroundColor: PALETTE.surfaceElevated,
+    borderRadius: 6,
+    paddingVertical: 10,
+    marginTop: 12,
+    gap: 8,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
   },
-  bottomNav: {
+  catalogAddButtonText: {
+    color: PALETTE.cream,
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  floatingAction: {
     position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 64,
-    backgroundColor: THEME.surface,
-    borderTopWidth: 1,
-    borderTopColor: THEME.border,
+    bottom: 74,
+    right: 20,
     flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: PALETTE.primary,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 24,
+    gap: 6,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.4,
+    shadowRadius: 5,
+    elevation: 6,
+  },
+  floatingActionText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  tabBar: {
+    height: 58,
+    flexDirection: 'row',
+    backgroundColor: PALETTE.bg,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: PALETTE.border,
     justifyContent: 'space-around',
     alignItems: 'center',
   },
-  navItem: {
+  tabBarItem: {
     alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 6,
+    width: 60,
   },
-  navText: {
-    color: THEME.textSub,
-    fontSize: 11,
-    marginTop: 2,
+  tabBarLabel: {
+    color: PALETTE.textMuted,
+    fontSize: 10,
+    marginTop: 3,
+    fontWeight: '500',
   },
-  navTextActive: {
-    color: THEME.primary,
-    fontWeight: 'bold',
+  tabBarLabelActive: {
+    color: PALETTE.cream,
+    fontWeight: '600',
   },
-  modalOverlay: {
+  modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.8)',
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
     justifyContent: 'flex-end',
   },
-  modalContent: {
-    backgroundColor: THEME.surfaceCard,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderTopWidth: 1,
-    borderColor: THEME.border,
+  modalCard: {
+    backgroundColor: PALETTE.surface,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
     padding: 20,
     maxHeight: '88%',
   },
@@ -1417,200 +1467,187 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 16,
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: PALETTE.borderSubtle,
   },
-  modalTitle: {
-    color: THEME.textMain,
-    fontSize: 18,
-    fontWeight: 'bold',
+  modalHeading: {
+    color: PALETTE.cream,
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: -0.3,
   },
-  inputLabel: {
-    color: THEME.accentCream,
-    fontSize: 13,
-    fontWeight: '600',
+  fieldLabel: {
+    color: PALETTE.textSecondary,
+    fontSize: 12,
+    fontWeight: '500',
     marginTop: 12,
     marginBottom: 6,
   },
-  labelRow: {
+  fieldLabelRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginTop: 12,
     marginBottom: 6,
   },
-  linkText: {
-    color: THEME.primary,
-    fontSize: 12,
+  fieldLink: {
+    color: PALETTE.primary,
+    fontSize: 11,
     fontWeight: '600',
   },
-  apiSearchBar: {
+  inputField: {
+    backgroundColor: PALETTE.bg,
+    borderRadius: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    color: PALETTE.cream,
+    fontSize: 13,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
+  },
+  inputFieldMultiline: {
+    minHeight: 65,
+    textAlignVertical: 'top',
+  },
+  pickerTrackScroll: {
+    flexDirection: 'row',
+    marginBottom: 4,
+  },
+  pickerTrackItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: THEME.bg,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    height: 44,
-    borderWidth: 1.5,
-    borderColor: THEME.primary,
+    backgroundColor: PALETTE.bg,
+    padding: 6,
+    borderRadius: 6,
+    marginRight: 8,
+    borderWidth: 1,
+    borderColor: PALETTE.borderSubtle,
+    maxWidth: 160,
+    gap: 8,
+  },
+  pickerTrackItemSelected: {
+    borderColor: PALETTE.primary,
+    backgroundColor: PALETTE.primarySoft,
+  },
+  pickerTrackThumb: {
+    width: 32,
+    height: 32,
+    borderRadius: 4,
+    backgroundColor: PALETTE.surfaceElevated,
+  },
+  pickerTrackTitle: {
+    color: PALETTE.textSecondary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  pickerTrackArtist: {
+    color: PALETTE.textMuted,
+    fontSize: 10,
+  },
+  moodSelectorGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 4,
+  },
+  moodSelectorItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: PALETTE.bg,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: PALETTE.borderSubtle,
+    gap: 5,
+  },
+  moodSelectorItemSelected: {
+    backgroundColor: PALETTE.primarySoft,
+    borderColor: PALETTE.primary,
+  },
+  moodSelectorText: {
+    color: PALETTE.textSecondary,
+    fontSize: 11,
+    fontWeight: '500',
+  },
+  moodSelectorTextSelected: {
+    color: PALETTE.cream,
+    fontWeight: '600',
+  },
+  buttonSubmit: {
+    backgroundColor: PALETTE.primary,
+    borderRadius: 6,
+    paddingVertical: 12,
+    alignItems: 'center',
+    marginTop: 20,
+  },
+  buttonSubmitText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  apiSearchField: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: PALETTE.bg,
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    height: 40,
+    borderWidth: 1,
+    borderColor: PALETTE.border,
     gap: 8,
   },
   apiSearchInput: {
     flex: 1,
-    color: THEME.textMain,
-    fontSize: 14,
+    color: PALETTE.cream,
+    fontSize: 13,
   },
-  apiResultsBox: {
-    backgroundColor: THEME.surface,
-    borderRadius: 12,
+  apiResultContainer: {
+    backgroundColor: PALETTE.bg,
+    borderRadius: 6,
     marginTop: 8,
-    padding: 8,
+    padding: 6,
     borderWidth: 1,
-    borderColor: THEME.border,
+    borderColor: PALETTE.borderSubtle,
     maxHeight: 180,
   },
-  apiResultsHeader: {
-    color: THEME.textSub,
-    fontSize: 11,
-    marginBottom: 6,
+  apiResultNotice: {
+    color: PALETTE.textMuted,
+    fontSize: 10,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 4,
     paddingHorizontal: 4,
   },
-  apiResultItem: {
+  apiResultRow: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 6,
     paddingHorizontal: 4,
-    borderBottomWidth: 1,
-    borderBottomColor: THEME.border,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: PALETTE.borderSubtle,
     gap: 8,
   },
-  apiResultImage: {
-    width: 36,
-    height: 36,
-    borderRadius: 6,
+  apiResultThumb: {
+    width: 32,
+    height: 32,
+    borderRadius: 4,
+    backgroundColor: PALETTE.surfaceElevated,
   },
-  apiResultTitle: {
-    color: THEME.textMain,
-    fontSize: 13,
-    fontWeight: 'bold',
-  },
-  apiResultArtist: {
-    color: THEME.textMuted,
-    fontSize: 11,
-  },
-  coverPreviewContainer: {
-    marginTop: 10,
-    alignItems: 'center',
-  },
-  coverPreviewLabel: {
-    color: THEME.textMuted,
-    fontSize: 11,
-    marginBottom: 6,
-  },
-  coverPreviewImage: {
-    width: 90,
-    height: 90,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: THEME.border,
-  },
-  textInput: {
-    backgroundColor: THEME.bg,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    color: THEME.textMain,
-    fontSize: 14,
-    borderWidth: 1,
-    borderColor: THEME.border,
-  },
-  textArea: {
-    minHeight: 70,
-    textAlignVertical: 'top',
-  },
-  musicSelectorScroll: {
-    flexDirection: 'row',
-    marginBottom: 6,
-  },
-  musicChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: THEME.bg,
-    padding: 8,
-    borderRadius: 12,
-    marginRight: 10,
-    borderWidth: 1,
-    borderColor: THEME.border,
-    maxWidth: 180,
-    gap: 8,
-  },
-  musicChipSelected: {
-    borderColor: THEME.primary,
-    backgroundColor: 'rgba(230, 57, 70, 0.15)',
-  },
-  musicChipCover: {
-    width: 36,
-    height: 36,
-    borderRadius: 6,
-  },
-  musicChipTitle: {
-    color: THEME.textMain,
+  apiResultSong: {
+    color: PALETTE.cream,
     fontSize: 12,
-    fontWeight: 'bold',
+    fontWeight: '600',
   },
-  musicChipArtist: {
-    color: THEME.textMuted,
+  apiResultMeta: {
+    color: PALETTE.textMuted,
+    fontSize: 10,
+  },
+  apiSelectBadge: {
+    color: PALETTE.primary,
     fontSize: 11,
-  },
-  musicChipTextSelected: {
-    color: THEME.primary,
-  },
-  moodGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 8,
-  },
-  moodOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: THEME.bg,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: THEME.border,
-    gap: 6,
-  },
-  moodOptionSelected: {
-    backgroundColor: 'rgba(230, 57, 70, 0.2)',
-    borderColor: THEME.primary,
-  },
-  moodOptionEmoji: {
-    fontSize: 14,
-  },
-  moodOptionText: {
-    color: THEME.textMuted,
-    fontSize: 12,
-  },
-  moodOptionTextSelected: {
-    color: THEME.primary,
-    fontWeight: 'bold',
-  },
-  primaryButton: {
-    backgroundColor: THEME.primary,
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginTop: 20,
-    marginBottom: 10,
-    shadowColor: THEME.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 6,
-    elevation: 4,
-  },
-  primaryButtonText: {
-    color: '#ffffff',
-    fontSize: 15,
-    fontWeight: 'bold',
+    fontWeight: '600',
+    paddingHorizontal: 6,
   },
 });
