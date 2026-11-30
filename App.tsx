@@ -19,7 +19,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { DataService } from './src/services/dataService';
 import { DailyRecord, Music, User } from './src/types';
 import { calculateStreak } from './src/utils/streak';
-import { isSupabaseConfigured } from './src/services/supabase';
 
 const MOODS = ['Feliz', 'Eufórico', 'Reflexivo', 'Nostálgico', 'Triste', 'Relaxado'] as const;
 const MOOD_EMOJIS: Record<string, string> = {
@@ -100,6 +99,18 @@ export default function App() {
       Alert.alert(
         'Música de Hoje Já Registrada! 🎵',
         'Você já registrou a sua música de hoje. Cada dia conta apenas uma vez para o streak!\n\nVocê pode editar o seu registro atual pela lista ou voltar amanhã para continuar sua sequência.'
+      );
+      return;
+    }
+
+    if (musics.length === 0) {
+      Alert.alert(
+        'Nenhuma Música Cadastrada',
+        'Você precisa cadastrar ao menos uma música no catálogo antes de registrar o seu dia. Vamos cadastrar agora?',
+        [
+          { text: 'Cancelar', style: 'cancel' },
+          { text: 'Cadastrar Música', onPress: () => setMusicModalVisible(true) },
+        ]
       );
       return;
     }
@@ -286,14 +297,6 @@ export default function App() {
         </View>
       </View>
 
-      {/* BANNER DE STATUS DO SUPABASE E STATUS DO REGISTRO DE HOJE */}
-      <View style={[styles.statusBanner, isSupabaseConfigured() ? styles.bannerConnected : styles.bannerOffline]}>
-        <Ionicons name={isSupabaseConfigured() ? "cloud-done-outline" : "save-outline"} size={16} color="#fff" />
-        <Text style={styles.statusBannerText}>
-          {isSupabaseConfigured() ? "Supabase Cloud Conectado" : "Modo Local Offline"} • {hasRegisteredToday ? "Música de hoje registrada ✓" : "Nenhuma música registrada hoje ainda!"}
-        </Text>
-      </View>
-
       {/* CONTEÚDO CONFORME A TAB ATIVA */}
       {currentTab === 'feed' && (
         <View style={styles.tabContent}>
@@ -321,15 +324,24 @@ export default function App() {
             contentContainerStyle={styles.listContainer}
             ListEmptyComponent={
               <View style={styles.emptyContainer}>
-                <Ionicons name="search-outline" size={48} color="#475569" />
+                <Ionicons name="musical-notes-outline" size={56} color="#475569" />
                 <Text style={styles.emptyText}>
                   {searchQuery ? 'Nenhum resultado para a busca' : 'Nenhum registro ainda'}
                 </Text>
                 <Text style={styles.emptySubtext}>
                   {searchQuery
-                    ? `Nenhuma música encontrada contendo "${searchQuery}". Tente outro termo ou limpe a busca.`
-                    : 'Toque no botão "+" abaixo para registrar sua primeira música e começar o seu streak!'}
+                    ? `Nenhuma música encontrada contendo "${searchQuery}".`
+                    : 'Cadastre sua primeira música e registre o seu dia para começar seu streak!'}
                 </Text>
+                {!searchQuery && (
+                  <TouchableOpacity
+                    style={styles.emptyButton}
+                    onPress={() => setMusicModalVisible(true)}
+                  >
+                    <Ionicons name="add-circle-outline" size={18} color="#0f172a" />
+                    <Text style={styles.emptyButtonText}>Cadastrar Primeira Música</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             }
             renderItem={({ item }) => (
@@ -387,6 +399,13 @@ export default function App() {
             numColumns={3}
             keyExtractor={item => item.id}
             contentContainerStyle={styles.muralGrid}
+            ListEmptyComponent={
+              <View style={styles.emptyContainer}>
+                <Ionicons name="grid-outline" size={48} color="#475569" />
+                <Text style={styles.emptyText}>Mural Vazio</Text>
+                <Text style={styles.emptySubtext}>Suas capas diárias aparecerão aqui conforme você for registrando suas músicas.</Text>
+              </View>
+            }
             renderItem={({ item }) => (
               <TouchableOpacity style={styles.muralItem} onPress={() => handleOpenEditRecord(item)}>
                 <Image
@@ -646,14 +665,14 @@ export default function App() {
               />
 
               <TouchableOpacity style={styles.primaryButton} onPress={handleSaveMusic}>
-                <Text style={styles.primaryButtonText}>Salvar Música</Text>
+                <Text style={styles.primaryButtonText}>Salvar Música no Catálogo</Text>
               </TouchableOpacity>
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* MODAL: EDITAR PERFIL E EMAIL (Demonstração de validação) */}
+      {/* MODAL: EDITAR PERFIL E EMAIL */}
       <Modal visible={profileModalVisible} animationType="slide" transparent>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -710,7 +729,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 20,
     paddingTop: 16,
-    paddingBottom: 12,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1e293b',
   },
   headerTitle: {
     fontSize: 22,
@@ -745,24 +766,6 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
     fontSize: 10,
   },
-  statusBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 16,
-    gap: 8,
-  },
-  bannerConnected: {
-    backgroundColor: '#065f46',
-  },
-  bannerOffline: {
-    backgroundColor: '#334155',
-  },
-  statusBannerText: {
-    color: '#f1f5f9',
-    fontSize: 11,
-    fontWeight: '500',
-  },
   tabContent: {
     flex: 1,
   },
@@ -771,7 +774,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#1e293b',
     marginHorizontal: 16,
-    marginTop: 12,
+    marginTop: 14,
     marginBottom: 8,
     paddingHorizontal: 12,
     borderRadius: 10,
@@ -797,7 +800,7 @@ const styles = StyleSheet.create({
     color: '#cbd5e1',
     fontSize: 16,
     fontWeight: '600',
-    marginTop: 12,
+    marginTop: 14,
   },
   emptySubtext: {
     color: '#64748b',
@@ -805,6 +808,22 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 6,
     paddingHorizontal: 30,
+    lineHeight: 18,
+  },
+  emptyButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#38bdf8',
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    marginTop: 18,
+    gap: 6,
+  },
+  emptyButtonText: {
+    color: '#0f172a',
+    fontSize: 13,
+    fontWeight: 'bold',
   },
   card: {
     flexDirection: 'row',
@@ -889,7 +908,7 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: 'bold',
     marginHorizontal: 16,
-    marginVertical: 12,
+    marginVertical: 14,
   },
   muralGrid: {
     paddingHorizontal: 12,

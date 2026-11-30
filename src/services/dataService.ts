@@ -16,6 +16,14 @@ const INITIAL_USER: User = {
 };
 
 export class DataService {
+  /**
+   * Limpa todo o cache local e reseta os dados
+   */
+  static async clearLocalData(): Promise<void> {
+    await SafeStorage.removeItem(STORAGE_KEYS.MUSICS);
+    await SafeStorage.removeItem(STORAGE_KEYS.RECORDS);
+  }
+
   static async getCurrentUser(): Promise<User> {
     if (isSupabaseConfigured()) {
       try {
@@ -73,7 +81,7 @@ export class DataService {
     if (isSupabaseConfigured()) {
       try {
         const { data, error } = await supabase.from('musics').select('*').order('created_at', { ascending: false });
-        if (data && !error && data.length > 0) {
+        if (data && !error) {
           await SafeStorage.setItem(STORAGE_KEYS.MUSICS, JSON.stringify(data));
           return data;
         }
