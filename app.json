@@ -25,6 +25,15 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "d56128a9-a06e-427e-be66-443599f5af13"
+      }
+    },
+    "plugins": [
+      "expo-audio",
+      "expo-sharing"
+    ]
   }
 }

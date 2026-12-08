@@ -1,0 +1,112 @@
+import { supabase, isSupabaseConfigured } from './supabase';
+import { DataService } from './dataService';
+import { SafeStorage } from './storage';
+import { User } from '../types';
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const SESSION_USER_KEY = '@dailytrack_session_user';
+
+export class AuthService {
+  static validateCredentials(email: string, password: string, nome?: string): void {
+    if (nome !== undefined && !nome.trim()) {
+      throw new Error('Informe seu nome para criar a conta.');
+    }
+    if (!EMAIL_REGEX.test(email.trim())) {
+      throw new Error('Informe um e-mail válido.');
+    }
+    if (!password || password.length < 6) {
+      throw new Error('A senha deve ter pelo menos 6 caracteres.');
+    }
+  }
+
+  static async signIn(email: string, password: string): Promise<User> {
+    this.validateCredentials(email, password);
+    if (!isSupabaseConfigured()) {
+      throw new Error('Supabase não configurado.');
+    }
+
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+
+    if (error || !data.user) {
+      throw new Error(error?.message || 'E-mail ou senha incorretos.');
+    }
+
+    const user: User = {
+      id: data.user.id,
+      nome: (data.user.user_metadata?.nome as string) || email.split('@')[0],
+      email: data.user.email || email.trim(),
+    };
+
+    await SafeStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
+    await DataService.saveUser(user).catch(() => {});
+    return user;
+  }
+
+  static async signUp(nome: string, email: string, password: string): Promise<User> {
+    this.validateCredentials(email, password, nome);
+    if (!isSupabaseConfigured()) {
+      throw new Error('Supabase não configurado.');
+    }
+
+    const { data, error } = await supabase.auth.signUp({
+      email: email.trim(),
+      password,
+      options: {
+        data: { nome: nome.trim() },
+      },
+    });
+
+    if (error || !data.user) {
+      throw new Error(error?.message || 'Não foi possível criar a conta.');
+    }
+
+    const user: User = {
+      id: data.user.id,
+      nome: nome.trim(),
+      email: data.user.email || email.trim(),
+    };
+
+    await SafeStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
+    await SafeStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
+    await DataService.saveUser(user).catch(() => {});
+    return user;
+  }
+
+  static async signOut(): Promise<void> {
+    if (isSupabaseConfigured()) {
+      await supabase.auth.signOut().catch(() => {});
+    }
+    await SafeStorage.removeItem(SESSION_USER_KEY);
+    await DataService.clearLocalData();
+  }
+
+  static async getActiveSessionUser(): Promise<User | null> {
+    if (isSupabaseConfigured()) {
+      try {
+        const { data } = await supabase.auth.getSession();
+        const authUser = data.session?.user;
+        if (authUser) {
+          const u: User = {
+            id: authUser.id,
+            nome: (authUser.user_metadata?.nome as string) || authUser.email?.split('@')[0] || 'Usuário',
+            email: authUser.email || '',
+          };
+          await SafeStorage.setItem(SESSION_USER_KEY, JSON.stringify(u));
+          return u;
+        }
+      } catch {
+        // fallback to local session
+      }
+    }
+    const raw = await SafeStorage.getItem(SESSION_USER_KEY);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+}

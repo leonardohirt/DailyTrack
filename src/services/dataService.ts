@@ -6,6 +6,7 @@ const STORAGE_KEYS = {
   USER: '@dailytrack_user',
   MUSICS: '@dailytrack_musics',
   RECORDS: '@dailytrack_records',
+  OFFLINE_QUEUE: '@dailytrack_offline_queue',
 };
 
 // Usuário padrão
@@ -22,17 +23,48 @@ export class DataService {
   static async clearLocalData(): Promise<void> {
     await SafeStorage.removeItem(STORAGE_KEYS.MUSICS);
     await SafeStorage.removeItem(STORAGE_KEYS.RECORDS);
+    await SafeStorage.removeItem(STORAGE_KEYS.OFFLINE_QUEUE);
   }
 
   static async getCurrentUser(): Promise<User> {
+    const sessionRaw = await SafeStorage.getItem('@dailytrack_session_user');
+    let sessionUser: User | null = null;
+    if (sessionRaw) {
+      try {
+        sessionUser = JSON.parse(sessionRaw);
+      } catch {
+        // ignore parse error
+      }
+    }
+
     if (isSupabaseConfigured()) {
       try {
+        if (sessionUser?.email) {
+          const { data: byEmail } = await supabase
+            .from('users')
+            .select('*')
+            .eq('email', sessionUser.email.trim())
+            .maybeSingle();
+          if (byEmail) return byEmail;
+          return sessionUser;
+        }
+        const { data: authData } = await supabase.auth.getSession();
+        if (authData.session?.user) {
+          const authUser = authData.session.user;
+          return {
+            id: authUser.id,
+            nome: (authUser.user_metadata?.nome as string) || authUser.email?.split('@')[0] || 'Usuário',
+            email: authUser.email || '',
+          };
+        }
         const { data, error } = await supabase.from('users').select('*').limit(1).maybeSingle();
         if (data && !error) return data;
       } catch (e) {
         console.warn('Erro ao carregar usuário no Supabase:', e);
       }
     }
+
+    if (sessionUser) return sessionUser;
 
     const local = await SafeStorage.getItem(STORAGE_KEYS.USER);
     if (local) return JSON.parse(local);
@@ -78,21 +110,36 @@ export class DataService {
   }
 
   static async getMusics(): Promise<Music[]> {
+    const user = await this.getCurrentUser();
+    const localRaw = await SafeStorage.getItem(STORAGE_KEYS.MUSICS);
+    const localMusics: Music[] = localRaw ? JSON.parse(localRaw) : [];
+
     if (isSupabaseConfigured()) {
       try {
-        const { data, error } = await supabase.from('musics').select('*').order('created_at', { ascending: false });
-        if (data && !error) {
-          await SafeStorage.setItem(STORAGE_KEYS.MUSICS, JSON.stringify(data));
-          return data;
+        // Busca apenas músicas vinculadas aos registros do usuário logado
+        const { data: userRecords } = await supabase
+          .from('records')
+          .select('musica:musics(*)')
+          .eq('usuario_id', user.id);
+
+        if (userRecords) {
+          const fromRecords = userRecords
+            .map((r: any) => r.musica)
+            .filter((m: Music | null): m is Music => Boolean(m));
+          const mergedMap = new Map<string, Music>();
+          for (const m of [...fromRecords, ...localMusics]) {
+            mergedMap.set(m.id, m);
+          }
+          const merged = Array.from(mergedMap.values());
+          await SafeStorage.setItem(STORAGE_KEYS.MUSICS, JSON.stringify(merged));
+          return merged;
         }
       } catch (e) {
         console.warn('Erro ao carregar músicas do Supabase:', e);
       }
     }
 
-    const local = await SafeStorage.getItem(STORAGE_KEYS.MUSICS);
-    if (local) return JSON.parse(local);
-    return [];
+    return localMusics;
   }
 
   static async createMusic(music: Omit<Music, 'id'>): Promise<Music> {
@@ -139,12 +186,60 @@ export class DataService {
     return createdMusic;
   }
 
+  static async getOfflineQueue(): Promise<Array<Omit<DailyRecord, 'id'> & { id?: string }>> {
+    const raw = await SafeStorage.getItem(STORAGE_KEYS.OFFLINE_QUEUE);
+    if (!raw) return [];
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+
+  static async syncOfflineQueue(): Promise<number> {
+    if (!isSupabaseConfigured()) return 0;
+    const queue = await this.getOfflineQueue();
+    if (queue.length === 0) return 0;
+
+    const remaining: Array<Omit<DailyRecord, 'id'> & { id?: string }> = [];
+    let syncedCount = 0;
+
+    for (const item of queue) {
+      try {
+        const isUuid = item.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.id);
+        const { error } = await supabase
+          .from('records')
+          .upsert({
+            ...(isUuid ? { id: item.id } : {}),
+            usuario_id: item.usuario_id,
+            musica_id: item.musica_id,
+            data: item.data,
+            humor: item.humor,
+            comentario: item.comentario,
+          });
+        if (error && error.code !== '23505' && error.code !== '23503') {
+          remaining.push(item);
+        } else {
+          syncedCount++;
+        }
+      } catch {
+        remaining.push(item);
+      }
+    }
+
+    await SafeStorage.setItem(STORAGE_KEYS.OFFLINE_QUEUE, JSON.stringify(remaining));
+    return syncedCount;
+  }
+
   static async getRecords(): Promise<DailyRecord[]> {
+    const user = await this.getCurrentUser();
     if (isSupabaseConfigured()) {
       try {
+        await this.syncOfflineQueue();
         const { data, error } = await supabase
           .from('records')
           .select('*, musica:musics(*), usuario:users(*)')
+          .eq('usuario_id', user.id)
           .order('data', { ascending: false });
 
         if (data && !error) {
@@ -157,7 +252,10 @@ export class DataService {
     }
 
     const local = await SafeStorage.getItem(STORAGE_KEYS.RECORDS);
-    if (local) return JSON.parse(local);
+    if (local) {
+      const parsed: DailyRecord[] = JSON.parse(local);
+      return parsed.filter(r => r.usuario_id === user.id);
+    }
     return [];
   }
 
@@ -188,12 +286,30 @@ export class DataService {
 
     if (isSupabaseConfigured()) {
       try {
+        // Garante que o usuário exista na tabela pública `users` antes de inserir em `records` (FK)
+        let effectiveUserId = user.id;
+        const { data: existingByEmail } = await supabase
+          .from('users')
+          .select('id')
+          .eq('email', user.email.trim())
+          .maybeSingle();
+
+        if (existingByEmail?.id) {
+          effectiveUserId = existingByEmail.id;
+        } else {
+          await supabase.from('users').insert({
+            id: user.id,
+            nome: user.nome,
+            email: user.email.trim(),
+          });
+        }
+
         const isUuid = recordData.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(recordData.id);
         const { data, error } = await supabase
           .from('records')
           .upsert({
             ...(isUuid ? { id: recordData.id } : {}),
-            usuario_id: user.id,
+            usuario_id: effectiveUserId,
             musica_id: recordData.musica_id,
             data: recordData.data,
             humor: recordData.humor,
@@ -223,6 +339,10 @@ export class DataService {
         usuario: user,
         created_at: recordData.created_at || new Date().toISOString(),
       };
+      const queue = await this.getOfflineQueue();
+      const filteredQueue = queue.filter(q => q.data !== recordData.data);
+      filteredQueue.push({ ...recordData, usuario_id: user.id });
+      await SafeStorage.setItem(STORAGE_KEYS.OFFLINE_QUEUE, JSON.stringify(filteredQueue));
     }
 
     let updated: DailyRecord[];
@@ -249,5 +369,36 @@ export class DataService {
     const records = await this.getRecords();
     const filtered = records.filter(r => r.id !== recordId);
     await SafeStorage.setItem(STORAGE_KEYS.RECORDS, JSON.stringify(filtered));
+  }
+
+  static async searchUsers(query: string): Promise<User[]> {
+    if (!query || !query.trim() || !isSupabaseConfigured()) return [];
+    try {
+      const term = `%${query.trim()}%`;
+      const { data, error } = await supabase
+        .from('users')
+        .select('id, nome, email, created_at')
+        .or(`nome.ilike.${term},email.ilike.${term}`)
+        .limit(20);
+      if (data && !error) return data;
+    } catch (e) {
+      console.warn('Erro ao buscar usuários:', e);
+    }
+    return [];
+  }
+
+  static async getUserPublicRecords(userId: string): Promise<DailyRecord[]> {
+    if (!userId || !isSupabaseConfigured()) return [];
+    try {
+      const { data, error } = await supabase
+        .from('records')
+        .select('*, musica:musics(*)')
+        .eq('usuario_id', userId)
+        .order('data', { ascending: false });
+      if (data && !error) return data;
+    } catch (e) {
+      console.warn('Erro ao carregar mural público:', e);
+    }
+    return [];
   }
 }
