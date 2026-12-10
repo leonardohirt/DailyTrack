@@ -90,3 +90,55 @@ export function buildMonthCalendar(
 
   return { leadingEmptyDays: firstDayOfWeek, days };
 }
+
+const WEEKDAYS_PT = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+
+/**
+ * Retorna o artista mais registrado e o dia da semana mais ativo.
+ */
+export function getTopArtistAndActiveDay(records: DailyRecord[]): {
+  topArtist: string | null;
+  mostActiveDay: string | null;
+} {
+  if (!records || records.length === 0) {
+    return { topArtist: null, mostActiveDay: null };
+  }
+
+  const artistCounts = new Map<string, number>();
+  const dayCounts = new Map<number, number>();
+
+  for (const r of records) {
+    const artist = r.musica?.artista?.trim();
+    if (artist) {
+      artistCounts.set(artist, (artistCounts.get(artist) || 0) + 1);
+    }
+    const parts = r.data.split('-');
+    if (parts.length === 3) {
+      const d = new Date(
+        Date.UTC(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10))
+      );
+      const wd = d.getUTCDay();
+      dayCounts.set(wd, (dayCounts.get(wd) || 0) + 1);
+    }
+  }
+
+  let topArtist: string | null = null;
+  let maxArtist = 0;
+  for (const [name, count] of artistCounts.entries()) {
+    if (count > maxArtist) {
+      maxArtist = count;
+      topArtist = name;
+    }
+  }
+
+  let mostActiveDay: string | null = null;
+  let maxDay = 0;
+  for (const [wd, count] of dayCounts.entries()) {
+    if (count > maxDay) {
+      maxDay = count;
+      mostActiveDay = WEEKDAYS_PT[wd];
+    }
+  }
+
+  return { topArtist, mostActiveDay };
+}

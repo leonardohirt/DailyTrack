@@ -16,15 +16,20 @@ import {
   Platform,
   Share,
   ActivityIndicator,
+  Linking,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { createAudioPlayer, AudioPlayer } from 'expo-audio';
 import { captureRef } from 'react-native-view-shot';
 import * as Sharing from 'expo-sharing';
+import * as ImagePicker from 'expo-image-picker';
+import * as Haptics from 'expo-haptics';
 import { DataService } from './src/services/dataService';
 import { DailyRecord, Music, User } from './src/types';
 import { calculateStreak } from './src/utils/streak';
-import { calculateMoodStats, calculateGenreStats, buildMonthCalendar } from './src/utils/stats';
+import { calculateMoodStats, calculateGenreStats, buildMonthCalendar, getTopArtistAndActiveDay } from './src/utils/stats';
+import { calculateAchievements } from './src/utils/achievements';
+import { refreshStreakWidget } from './src/widgets/widgetTaskHandler';
 import { searchPublicMusics, PublicMusicResult } from './src/services/musicApi';
 import { NotificationService } from './src/services/notificationService';
 import { AuthService } from './src/services/authService';
@@ -56,6 +61,7 @@ const MOOD_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
 
 export default function App() {
   const [currentTab, setCurrentTab] = useState<'feed' | 'mural' | 'explore' | 'profile'>('feed');
+  const [profileSubTab, setProfileSubTab] = useState<'summary' | 'achievements'>('summary');
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [userSearchResults, setUserSearchResults] = useState<User[]>([]);
   const [isSearchingUsers, setIsSearchingUsers] = useState(false);
@@ -79,6 +85,7 @@ export default function App() {
   const [editingRecord, setEditingRecord] = useState<DailyRecord | null>(null);
   const [musicModalVisible, setMusicModalVisible] = useState(false);
   const [profileModalVisible, setProfileModalVisible] = useState(false);
+  const [settingsModalVisible, setSettingsModalVisible] = useState(false);
   const [authModalVisible, setAuthModalVisible] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [authName, setAuthName] = useState('');
@@ -93,6 +100,7 @@ export default function App() {
     type: 'error' | 'success' | 'info';
   }>({ visible: false, title: '', message: '', type: 'info' });
   const [deleteConfirmRecord, setDeleteConfirmRecord] = useState<DailyRecord | null>(null);
+  const [deleteAccountConfirmVisible, setDeleteAccountConfirmVisible] = useState(false);
   const [storyRecord, setStoryRecord] = useState<DailyRecord | null>(null);
   const storyCardRef = useRef<View | null>(null);
 
@@ -121,6 +129,8 @@ export default function App() {
   const [profileName, setProfileName] = useState('');
   const [profileEmail, setProfileEmail] = useState('');
   const [isReminderOn, setIsReminderOn] = useState(false);
+  const [reminderTime, setReminderTime] = useState('20:00');
+  const [todayStr, setTodayStr] = useState(() => new Date().toISOString().split('T')[0]);
 
   // Filtros
   const [searchQuery, setSearchQuery] = useState('');
@@ -161,12 +171,27 @@ export default function App() {
 
   useEffect(() => {
     loadData();
+    const timer = setInterval(() => {
+      const currentDay = new Date().toISOString().split('T')[0];
+      setTodayStr(prev => {
+        if (prev !== currentDay) {
+          loadData();
+          return currentDay;
+        }
+        return prev;
+      });
+    }, 60000);
+    return () => clearInterval(timer);
   }, []);
 
   const streak = calculateStreak(records);
-  const todayStr = new Date().toISOString().split('T')[0];
   const moodStats = calculateMoodStats(records).slice(0, 3);
   const genreStats = calculateGenreStats(records).slice(0, 3);
+  const { topArtist, mostActiveDay } = getTopArtistAndActiveDay(records);
+  const achievements = calculateAchievements(records, streak);
+  const onThisDayMemory = records.find(
+    r => r.data.slice(5) === todayStr.slice(5) && r.data !== todayStr
+  );
   const monthNames = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
   const calendarData = buildMonthCalendar(records, calendarMonth.year, calendarMonth.month);
 
@@ -229,8 +254,35 @@ export default function App() {
 
   const handleSignOut = async () => {
     await AuthService.signOut();
+    setSettingsModalVisible(false);
     setIsLoggedIn(false);
     showFeedback('Sessão encerrada', 'Você saiu da sua conta.');
+  };
+
+  const handlePickAvatar = async () => {
+    if (!currentUser) return;
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        showFeedback('Permissão necessária', 'Autorize o acesso à galeria para escolher sua foto de perfil.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.7,
+      });
+      if (!result.canceled && result.assets?.[0]?.uri) {
+        const updated = await DataService.saveUser({
+          ...currentUser,
+          avatar_url: result.assets[0].uri,
+        });
+        setCurrentUser(updated);
+      }
+    } catch {
+      showFeedback('Erro', 'Não foi possível selecionar a imagem.');
+    }
   };
 
   const handleSearchUsers = async (query: string) => {
@@ -392,6 +444,9 @@ export default function App() {
         comentario: comment,
       });
 
+      if (Platform.OS !== 'web') {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }
       setRecordModalVisible(false);
       await loadData();
       showFeedback('Música do Dia Registrada!', 'Sua entrada foi salva com sucesso no Diário e no Mural Visual.');
@@ -410,6 +465,7 @@ export default function App() {
     setDeleteConfirmRecord(null);
     await DataService.deleteRecord(target.id);
     await loadData();
+    await refreshStreakWidget();
   };
 
   const handleSaveManualMusic = async () => {
@@ -479,6 +535,60 @@ export default function App() {
   const handleToggleReminder = async () => {
     const updated = await NotificationService.toggleReminder();
     setIsReminderOn(updated);
+    showFeedback(
+      updated ? 'Lembrete Diário Ativado' : 'Lembrete Desativado',
+      updated
+        ? 'Notificação diária configurada para as 20:00 para manter sua sequência.'
+        : 'Os lembretes diários foram desativados.',
+      updated ? 'success' : 'info'
+    );
+  };
+
+  const handleSelectReminderTime = async (time: string) => {
+    setReminderTime(time);
+    await NotificationService.setReminderTime(time);
+    showFeedback('Horário atualizado', `Lembrete diário configurado para as ${time}.`, 'success');
+  };
+
+  const handleExportDataLGPD = async () => {
+    try {
+      const payload = JSON.stringify(
+        {
+          exportado_em: new Date().toISOString(),
+          usuario: currentUser,
+          musicas: musics,
+          registros: records,
+        },
+        null,
+        2
+      );
+      await Share.share({
+        message: payload,
+        title: 'DailyTrack - Exportação de Dados (LGPD)',
+      });
+    } catch {
+      showFeedback('Erro', 'Não foi possível exportar seus dados.');
+    }
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    setDeleteAccountConfirmVisible(false);
+    setSettingsModalVisible(false);
+    if (currentUser?.id) {
+      await DataService.deleteAccountData(currentUser.id);
+    }
+    await AuthService.signOut();
+    setIsLoggedIn(false);
+    showFeedback('Conta excluída', 'Seus dados foram removidos deste dispositivo e do servidor.');
+  };
+
+  const handleOpenStreaming = async (titulo?: string, artista?: string) => {
+    if (!titulo) return;
+    const query = encodeURIComponent(`${titulo} ${artista || ''}`.trim());
+    const spotifyUrl = `https://open.spotify.com/search/${query}`;
+    await Linking.openURL(spotifyUrl).catch(() => {
+      showFeedback('Erro', 'Não foi possível abrir o link de streaming.');
+    });
   };
 
   const handleSaveProfile = async () => {
@@ -672,6 +782,20 @@ export default function App() {
               </TouchableOpacity>
             ) : null}
           </View>
+
+          {onThisDayMemory && (
+            <TouchableOpacity
+              style={[styles.catalogSection, { marginHorizontal: 18, marginBottom: 12, padding: 12 }]}
+              onPress={() => handleOpenEditRecord(onThisDayMemory)}
+            >
+              <Text style={[styles.insightSubTitle, { color: PALETTE.primary, marginBottom: 4 }]}>
+                Neste dia ({onThisDayMemory.data.slice(0, 4)})
+              </Text>
+              <Text style={styles.apiResultSong} numberOfLines={1}>
+                {onThisDayMemory.musica?.titulo} — {onThisDayMemory.musica?.artista}
+              </Text>
+            </TouchableOpacity>
+          )}
 
           {/* FILTRO DE GÊNEROS */}
           {availableGenres.length > 0 && (
@@ -992,7 +1116,7 @@ export default function App() {
                   style={styles.searchInput}
                   value={userSearchQuery}
                   onChangeText={handleSearchUsers}
-                  placeholder="Buscar por nome ou e-mail..."
+                  placeholder="Buscar por nome de usuário..."
                   placeholderTextColor={PALETTE.textMuted}
                   autoCapitalize="none"
                 />
@@ -1027,7 +1151,7 @@ export default function App() {
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.apiResultSong}>{item.nome}</Text>
-                      <Text style={styles.apiResultMeta}>{item.email}</Text>
+                      <Text style={styles.apiResultMeta}>Perfil público do DailyTrack</Text>
                     </View>
                     <Text style={styles.apiSelectBadge}>Ver mural</Text>
                   </TouchableOpacity>
@@ -1042,11 +1166,21 @@ export default function App() {
       {currentTab === 'profile' && (
         <ScrollView style={styles.tabContent} contentContainerStyle={styles.profileContainer}>
           <View style={styles.profileIdentity}>
-            <View style={styles.profileAvatar}>
-              <Text style={styles.profileAvatarInitial}>
-                {currentUser?.nome ? currentUser.nome.charAt(0).toUpperCase() : 'U'}
-              </Text>
-            </View>
+            <TouchableOpacity style={styles.profileAvatar} onPress={handlePickAvatar} activeOpacity={0.8}>
+              {currentUser?.avatar_url ? (
+                <Image
+                  source={{ uri: currentUser.avatar_url }}
+                  style={{ width: '100%', height: '100%', borderRadius: 28 }}
+                />
+              ) : (
+                <Text style={styles.profileAvatarInitial}>
+                  {currentUser?.nome ? currentUser.nome.charAt(0).toUpperCase() : 'U'}
+                </Text>
+              )}
+              <View style={styles.avatarCameraBadge}>
+                <Ionicons name="camera" size={10} color={PALETTE.cream} />
+              </View>
+            </TouchableOpacity>
             <View style={styles.profileIdentityTexts}>
               <Text style={styles.profileUserName}>{currentUser?.nome || 'Usuário'}</Text>
               <Text style={styles.profileUserEmail}>{currentUser?.email || 'email@diariomusical.app'}</Text>
@@ -1056,6 +1190,22 @@ export default function App() {
               onPress={() => setProfileModalVisible(true)}
             >
               <Text style={styles.profileEditButtonText}>Editar</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.profileEditButton, { paddingHorizontal: 10 }]}
+              onPress={() =>
+                Share.share({
+                  message: `Meu perfil no DailyTrack (${currentUser?.nome || 'Usuário'}): ${streak.currentStreak}d de sequência ativa • ${streak.bestStreak}d de recorde • ${streak.totalDays} músicas registradas!`,
+                }).catch(() => {})
+              }
+            >
+              <Ionicons name="share-social-outline" size={16} color={PALETTE.cream} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.profileEditButton, { paddingHorizontal: 10 }]}
+              onPress={() => setSettingsModalVisible(true)}
+            >
+              <Ionicons name="settings-outline" size={16} color={PALETTE.cream} />
             </TouchableOpacity>
           </View>
 
@@ -1067,7 +1217,9 @@ export default function App() {
             <View style={styles.statMetricDivider} />
             <View style={styles.statMetric}>
               <Text style={[styles.statNumber, { color: PALETTE.primary }]}>{streak.currentStreak}d</Text>
-              <Text style={styles.statDescription}>Sequência ativa</Text>
+              <Text style={styles.statDescription}>
+                {hasRegisteredToday ? 'Hoje concluído' : 'Sequência ativa'}
+              </Text>
             </View>
             <View style={styles.statMetricDivider} />
             <View style={styles.statMetric}>
@@ -1076,9 +1228,61 @@ export default function App() {
             </View>
           </View>
 
-          {records.length > 0 && (
-            <View style={styles.insightsSection}>
-              <Text style={styles.catalogTitle}>Resumo Musical</Text>
+          <View style={[styles.authTabRow, { marginBottom: 16 }]}>
+            <TouchableOpacity
+              style={[styles.authTabBtn, profileSubTab === 'summary' && styles.authTabBtnActive]}
+              onPress={() => setProfileSubTab('summary')}
+            >
+              <Text style={[styles.authTabText, profileSubTab === 'summary' && styles.authTabTextActive]}>
+                Resumo
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.authTabBtn, profileSubTab === 'achievements' && styles.authTabBtnActive]}
+              onPress={() => setProfileSubTab('achievements')}
+            >
+              <Text style={[styles.authTabText, profileSubTab === 'achievements' && styles.authTabTextActive]}>
+                Conquistas ({achievements.filter(a => a.unlocked).length}/{achievements.length})
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {profileSubTab === 'summary' ? (
+            <>
+              <TouchableOpacity
+                style={[styles.catalogAddButton, { marginBottom: 16 }]}
+                onPress={() => setCurrentTab('mural')}
+              >
+                <Ionicons name="calendar-outline" size={15} color={PALETTE.cream} />
+                <Text style={styles.catalogAddButtonText}>Ver histórico completo</Text>
+              </TouchableOpacity>
+
+              {records.length === 0 ? (
+                <View style={styles.insightsSection}>
+                  <Text style={styles.catalogTitle}>Sem registros ainda</Text>
+                  <Text style={styles.catalogDesc}>
+                    Registre sua primeira música do dia no Diário para desbloquear suas estatísticas e conquistas.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.insightsSection}>
+                  <Text style={styles.catalogTitle}>Resumo Musical</Text>
+              {(topArtist || mostActiveDay) && (
+                <View style={{ flexDirection: 'row', gap: 12, marginTop: 8, marginBottom: 6 }}>
+                  {topArtist && (
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.insightSubTitle}>Top artista</Text>
+                      <Text style={styles.apiResultSong} numberOfLines={1}>{topArtist}</Text>
+                    </View>
+                  )}
+                  {mostActiveDay && (
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.insightSubTitle}>Dia mais ativo</Text>
+                      <Text style={styles.apiResultSong}>{mostActiveDay}</Text>
+                    </View>
+                  )}
+                </View>
+              )}
               {moodStats.length > 0 && (
                 <View style={styles.insightBlock}>
                   <Text style={styles.insightSubTitle}>Humores mais frequentes</Text>
@@ -1109,59 +1313,35 @@ export default function App() {
               )}
             </View>
           )}
-
-          <View style={styles.preferenceRow}>
-            <View style={styles.preferenceTextGroup}>
-              <Text style={styles.preferenceLabel}>Lembrete noturno</Text>
-              <Text style={styles.preferenceSub}>Alerta diário às 20:00 para manter a consistência da sequência.</Text>
+            </>
+          ) : (
+          <View style={styles.insightsSection}>
+            <Text style={styles.catalogTitle}>Conquistas</Text>
+            <Text style={styles.catalogDesc}>
+              {achievements.filter(a => a.unlocked).length} de {achievements.length} medalhas desbloqueadas.
+            </Text>
+            <View style={styles.achievementsGrid}>
+              {achievements.map(badge => (
+                <View
+                  key={badge.id}
+                  style={[styles.achievementCard, !badge.unlocked && styles.achievementCardLocked]}
+                >
+                  <Ionicons
+                    name={badge.icon as any}
+                    size={20}
+                    color={badge.unlocked ? PALETTE.primary : PALETTE.textMuted}
+                  />
+                  <Text style={[styles.achievementTitle, !badge.unlocked && { color: PALETTE.textMuted }]}>
+                    {badge.title}
+                  </Text>
+                  <Text style={styles.achievementDesc} numberOfLines={2}>
+                    {badge.description}
+                  </Text>
+                </View>
+              ))}
             </View>
-            <TouchableOpacity
-              style={[styles.switchButton, isReminderOn && styles.switchButtonActive]}
-              onPress={handleToggleReminder}
-            >
-              <View style={[styles.switchThumb, isReminderOn && styles.switchThumbActive]} />
-            </TouchableOpacity>
           </View>
-
-          <View style={styles.catalogSection}>
-            <Text style={styles.catalogTitle}>Catálogo Musical</Text>
-            <Text style={styles.catalogDesc}>
-              {musics.length} {musics.length === 1 ? 'faixa cadastrada' : 'faixas cadastradas'} no seu acervo pessoal.
-            </Text>
-            <TouchableOpacity
-              style={styles.catalogAddButton}
-              onPress={() => setMusicModalVisible(true)}
-            >
-              <Ionicons name="search" size={15} color={PALETTE.cream} />
-              <Text style={styles.catalogAddButtonText}>Buscar faixas online na API</Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={[styles.catalogSection, { marginTop: 14 }]}>
-            <Text style={styles.catalogTitle}>Conta na Nuvem</Text>
-            <Text style={styles.catalogDesc}>
-              {isLoggedIn
-                ? `Conectado como ${currentUser?.email}`
-                : 'Entre ou crie uma conta para sincronizar seu diário em outros dispositivos.'}
-            </Text>
-            {isLoggedIn ? (
-              <TouchableOpacity
-                style={[styles.catalogAddButton, { borderColor: PALETTE.primary }]}
-                onPress={handleSignOut}
-              >
-                <Ionicons name="log-out-outline" size={15} color={PALETTE.primary} />
-                <Text style={[styles.catalogAddButtonText, { color: PALETTE.primary }]}>Sair da conta</Text>
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                style={styles.catalogAddButton}
-                onPress={() => setAuthModalVisible(true)}
-              >
-                <Ionicons name="person-circle-outline" size={15} color={PALETTE.cream} />
-                <Text style={styles.catalogAddButtonText}>Entrar / Criar conta</Text>
-              </TouchableOpacity>
-            )}
-          </View>
+          )}
         </ScrollView>
       )}
 
@@ -1610,6 +1790,35 @@ export default function App() {
         </View>
       </Modal>
 
+      {/* MODAL DE CONFIRMAÇÃO DE EXCLUSÃO DE CONTA (LGPD) */}
+      <Modal visible={deleteAccountConfirmVisible} animationType="fade" transparent>
+        <View style={styles.feedbackBackdrop}>
+          <View style={styles.feedbackCard}>
+            <View style={styles.feedbackIconWrap}>
+              <Ionicons name="warning-outline" size={24} color={PALETTE.primary} />
+            </View>
+            <Text style={styles.feedbackTitle}>Excluir Conta e Dados</Text>
+            <Text style={styles.feedbackMessage}>
+              Tem certeza? Todos os seus registros e dados de perfil serão removidos permanentemente.
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 10, width: '100%', marginTop: 18 }}>
+              <TouchableOpacity
+                style={[styles.buttonSubmit, { flex: 1, backgroundColor: PALETTE.surfaceElevated }]}
+                onPress={() => setDeleteAccountConfirmVisible(false)}
+              >
+                <Text style={[styles.buttonSubmitText, { color: PALETTE.cream }]}>Cancelar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.buttonSubmit, { flex: 1 }]}
+                onPress={handleConfirmDeleteAccount}
+              >
+                <Text style={styles.buttonSubmitText}>Excluir</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {/* MODAL DE CONFIRMAÇÃO DE EXCLUSÃO */}
       <Modal visible={Boolean(deleteConfirmRecord)} animationType="fade" transparent>
         <View style={styles.feedbackBackdrop}>
@@ -1635,6 +1844,134 @@ export default function App() {
                 <Text style={styles.buttonSubmitText}>Remover</Text>
               </TouchableOpacity>
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MODAL DE CONFIGURAÇÕES */}
+      <Modal visible={settingsModalVisible} animationType="slide" transparent>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Configurações</Text>
+              <TouchableOpacity onPress={() => setSettingsModalVisible(false)} style={styles.modalCloseBtn}>
+                <Ionicons name="close" size={20} color={PALETTE.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.modalBody}>
+              {/* 1. CONTA */}
+              <View style={styles.catalogSection}>
+                <Text style={styles.catalogTitle}>Conta</Text>
+                <Text style={styles.catalogDesc}>
+                  {isLoggedIn
+                    ? `${currentUser?.email} • Login por e-mail`
+                    : 'Entre ou crie uma conta para sincronizar seu diário.'}
+                </Text>
+                <TouchableOpacity
+                  style={styles.catalogAddButton}
+                  onPress={() => {
+                    setSettingsModalVisible(false);
+                    setProfileModalVisible(true);
+                  }}
+                >
+                  <Ionicons name="person-outline" size={15} color={PALETTE.cream} />
+                  <Text style={styles.catalogAddButtonText}>Editar perfil</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* 2. LEMBRETES E NOTIFICAÇÕES */}
+              <View style={[styles.preferenceRow, { marginTop: 14 }]}>
+                <View style={styles.preferenceTextGroup}>
+                  <Text style={styles.preferenceLabel}>Lembrete diário</Text>
+                  <Text style={styles.preferenceSub}>Alerta às {reminderTime} para registrar sua música do dia.</Text>
+                </View>
+                <TouchableOpacity
+                  style={[styles.switchButton, isReminderOn && styles.switchButtonActive]}
+                  onPress={handleToggleReminder}
+                >
+                  <View style={[styles.switchThumb, isReminderOn && styles.switchThumbActive]} />
+                </TouchableOpacity>
+              </View>
+
+              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
+                {['18:00', '20:00', '22:00'].map(time => (
+                  <TouchableOpacity
+                    key={time}
+                    style={[
+                      styles.genreChip,
+                      reminderTime === time && styles.genreChipSelected,
+                      { flex: 1, alignItems: 'center' },
+                    ]}
+                    onPress={() => handleSelectReminderTime(time)}
+                  >
+                    <Text
+                      style={[
+                        styles.genreChipText,
+                        reminderTime === time && styles.genreChipTextSelected,
+                      ]}
+                    >
+                      {time}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* 3. APARÊNCIA */}
+              <View style={styles.catalogSection}>
+                <Text style={styles.catalogTitle}>Aparência</Text>
+                <Text style={styles.catalogDesc}>Tema atual: Dark Velvet & Coral</Text>
+              </View>
+
+              {/* 4. DADOS */}
+              <View style={[styles.catalogSection, { marginTop: 14 }]}>
+                <Text style={styles.catalogTitle}>Dados e Privacidade (LGPD)</Text>
+                <Text style={styles.catalogDesc}>Exporte seu histórico em JSON ou limpe o cache local.</Text>
+                <TouchableOpacity style={styles.catalogAddButton} onPress={handleExportDataLGPD}>
+                  <Ionicons name="download-outline" size={15} color={PALETTE.cream} />
+                  <Text style={styles.catalogAddButtonText}>Exportar meus dados</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.catalogAddButton, { marginTop: 8 }]}
+                  onPress={async () => {
+                    await DataService.clearLocalData();
+                    await loadData();
+                    showFeedback('Cache limpo', 'O cache local foi atualizado com sucesso.', 'success');
+                  }}
+                >
+                  <Ionicons name="refresh-outline" size={15} color={PALETTE.cream} />
+                  <Text style={styles.catalogAddButtonText}>Limpar cache local</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* 5. SOBRE */}
+              <View style={[styles.catalogSection, { marginTop: 14 }]}>
+                <Text style={styles.catalogTitle}>Sobre o DailyTrack</Text>
+                <Text style={styles.catalogDesc}>Versão 1.0.0 • Diário Musical</Text>
+              </View>
+
+              {/* 6. ZONA DE PERIGO */}
+              <View style={[styles.catalogSection, { marginTop: 28, marginBottom: 24, borderColor: PALETTE.primary }]}>
+                <Text style={[styles.catalogTitle, { color: PALETTE.primary }]}>Zona de perigo</Text>
+                <Text style={styles.catalogDesc}>Ações de sessão e remoção permanente.</Text>
+                <TouchableOpacity
+                  style={[styles.catalogAddButton, { borderColor: PALETTE.primary }]}
+                  onPress={handleSignOut}
+                >
+                  <Ionicons name="log-out-outline" size={15} color={PALETTE.primary} />
+                  <Text style={[styles.catalogAddButtonText, { color: PALETTE.primary }]}>Sair da conta</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.catalogAddButton, { marginTop: 8, borderColor: PALETTE.primary }]}
+                  onPress={() => setDeleteAccountConfirmVisible(true)}
+                >
+                  <Ionicons name="trash-outline" size={15} color={PALETTE.primary} />
+                  <Text style={[styles.catalogAddButtonText, { color: PALETTE.primary }]}>
+                    Excluir minha conta e dados
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -2135,13 +2472,15 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   tabBar: {
-    height: 58,
+    minHeight: 62,
     flexDirection: 'row',
     backgroundColor: PALETTE.bg,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: PALETTE.border,
     justifyContent: 'space-around',
     alignItems: 'center',
+    paddingTop: 6,
+    paddingBottom: Platform.OS === 'android' ? 28 : 10,
   },
   tabBarItem: {
     alignItems: 'center',
@@ -2691,5 +3030,48 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
     marginTop: 12,
     lineHeight: 18,
+  },
+  achievementsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 12,
+  },
+  achievementCard: {
+    width: '48%',
+    backgroundColor: PALETTE.surfaceElevated,
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: PALETTE.primary,
+    gap: 4,
+  },
+  achievementCardLocked: {
+    borderColor: PALETTE.borderSubtle,
+    opacity: 0.55,
+  },
+  achievementTitle: {
+    color: PALETTE.cream,
+    fontSize: 13,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  achievementDesc: {
+    color: PALETTE.textMuted,
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  avatarCameraBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: PALETTE.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: PALETTE.bg,
   },
 });

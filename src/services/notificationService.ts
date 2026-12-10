@@ -1,5 +1,5 @@
 import { SafeStorage } from './storage';
-import { Alert, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 
 const NOTIF_KEY = '@dailytrack_reminder_enabled';
@@ -27,6 +27,15 @@ export class NotificationService {
   static async getReminderTime(): Promise<string> {
     const val = await SafeStorage.getItem(NOTIF_TIME_KEY);
     return val || '20:00';
+  }
+
+  static async setReminderTime(timeStr: string): Promise<void> {
+    await SafeStorage.setItem(NOTIF_TIME_KEY, timeStr);
+    const enabled = await this.isReminderEnabled();
+    if (enabled) {
+      const [h, m] = timeStr.split(':').map(n => parseInt(n, 10));
+      await this.scheduleDailyNativeNotification(h || 20, m || 0);
+    }
   }
 
   private static async scheduleDailyNativeNotification(hour = 20, minute = 0): Promise<string | null> {
@@ -89,16 +98,9 @@ export class NotificationService {
     await SafeStorage.setItem(NOTIF_KEY, nextState ? 'true' : 'false');
 
     if (nextState) {
-      const scheduledId = await this.scheduleDailyNativeNotification(20, 0);
-      Alert.alert(
-        'Lembrete Diário Ativado',
-        scheduledId
-          ? 'Notificação diária agendada para as 20:00! O DailyTrack vai te lembrar de registrar sua música do dia.'
-          : 'Lembrete salvo para as 20:00. Em builds nativos (APK), a notificação será disparada automaticamente.'
-      );
+      await this.scheduleDailyNativeNotification(20, 0);
     } else {
       await this.cancelDailyNativeNotification();
-      Alert.alert('Lembrete Desativado', 'Os lembretes diários foram desativados.');
     }
 
     return nextState;

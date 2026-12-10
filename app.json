@@ -33,7 +33,24 @@
     },
     "plugins": [
       "expo-audio",
-      "expo-sharing"
+      "expo-sharing",
+      [
+        "react-native-android-widget",
+        {
+          "widgets": [
+            {
+              "name": "StreakWidget",
+              "label": "DailyTrack Streak",
+              "minWidth": "110dp",
+              "minHeight": "40dp",
+              "targetCellWidth": 2,
+              "targetCellHeight": 1,
+              "resizeMode": "horizontal|vertical",
+              "description": "Acompanhe sua sequência musical diária"
+            }
+          ]
+        }
+      ]
     ]
   }
 }

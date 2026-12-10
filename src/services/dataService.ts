@@ -26,6 +26,20 @@ export class DataService {
     await SafeStorage.removeItem(STORAGE_KEYS.OFFLINE_QUEUE);
   }
 
+  static async deleteAccountData(userId: string): Promise<void> {
+    if (isSupabaseConfigured() && userId) {
+      try {
+        await supabase.from('records').delete().eq('usuario_id', userId);
+        await supabase.from('users').delete().eq('id', userId);
+      } catch (e) {
+        console.warn('Erro ao excluir dados da conta no Supabase:', e);
+      }
+    }
+    await SafeStorage.removeItem('@dailytrack_session_user');
+    await SafeStorage.removeItem(STORAGE_KEYS.USER);
+    await this.clearLocalData();
+  }
+
   static async getCurrentUser(): Promise<User> {
     const sessionRaw = await SafeStorage.getItem('@dailytrack_session_user');
     let sessionUser: User | null = null;
@@ -58,7 +72,9 @@ export class DataService {
           };
         }
         const { data, error } = await supabase.from('users').select('*').limit(1).maybeSingle();
-        if (data && !error) return data;
+        if (data && !error) {
+        return data.map((u: any) => ({ ...u, email: '' }));
+      }
       } catch (e) {
         console.warn('Erro ao carregar usuário no Supabase:', e);
       }
@@ -334,6 +350,7 @@ export class DataService {
     if (!savedRecord) {
       savedRecord = {
         ...recordData,
+        usuario_id: user.id,
         id: recordData.id || `rec_${Date.now()}`,
         musica: musicItem,
         usuario: user,
@@ -377,10 +394,12 @@ export class DataService {
       const term = `%${query.trim()}%`;
       const { data, error } = await supabase
         .from('users')
-        .select('id, nome, email, created_at')
-        .or(`nome.ilike.${term},email.ilike.${term}`)
+        .select('id, nome, avatar_url, created_at')
+        .ilike('nome', term)
         .limit(20);
-      if (data && !error) return data;
+      if (data && !error) {
+        return data.map((u: any) => ({ ...u, email: '' }));
+      }
     } catch (e) {
       console.warn('Erro ao buscar usuários:', e);
     }
@@ -395,7 +414,9 @@ export class DataService {
         .select('*, musica:musics(*)')
         .eq('usuario_id', userId)
         .order('data', { ascending: false });
-      if (data && !error) return data;
+      if (data && !error) {
+        return data.map((u: any) => ({ ...u, email: '' }));
+      }
     } catch (e) {
       console.warn('Erro ao carregar mural público:', e);
     }
