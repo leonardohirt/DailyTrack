@@ -1,17 +1,31 @@
+import { SpotifyService } from './spotifyService';
+
 export interface PublicMusicResult {
   titulo: string;
   artista: string;
+  album?: string;
   genero: string;
   capa_url: string;
   preview_url?: string;
+  spotify_id?: string;
+  external_url?: string;
 }
 
 /**
- * Busca faixas musicais e capas em alta definição diretamente via API pública
- * (Sem necessidade de tokens complexos ou OAuth, aberta e instantânea)
+ * Busca faixas musicais e capas em alta definição.
+ * Se o Spotify estiver conectado, prioriza a API do Spotify com fallback automático para a API pública do iTunes.
  */
 export async function searchPublicMusics(query: string): Promise<PublicMusicResult[]> {
   if (!query || !query.trim()) return [];
+
+  try {
+    if (await SpotifyService.isConnected()) {
+      const spotifyResults = await SpotifyService.searchTracks(query);
+      if (spotifyResults.length > 0) return spotifyResults;
+    }
+  } catch {
+    // Fallback silencioso para iTunes
+  }
 
   try {
     const encoded = encodeURIComponent(query.trim());

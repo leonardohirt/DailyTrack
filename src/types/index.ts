@@ -22,6 +22,8 @@ export interface DailyRecord {
   data: string; // YYYY-MM-DD
   humor: 'Feliz' | 'Eufórico' | 'Reflexivo' | 'Nostálgico' | 'Triste' | 'Relaxado';
   comentario?: string;
+  avaliacao?: number;
+  tags?: string[];
   created_at?: string;
   // Campos populados/join
   musica?: Music;

@@ -18,7 +18,7 @@ const ONE_DAY_MS = 24 * 60 * 60 * 1000;
  * 4. Recorde pessoal (bestStreak): armazena o maior streak contínuo da história do usuário.
  * 5. Registros retroativos válidos contam para a continuidade da sequência no dia correspondente.
  */
-export function calculateStreak(records: DailyRecord[]): StreakStats {
+export function calculateStreak(records: DailyRecord[], now: Date = new Date()): StreakStats {
   if (!records || records.length === 0) {
     return { currentStreak: 0, bestStreak: 0, totalDays: 0 };
   }
@@ -32,7 +32,6 @@ export function calculateStreak(records: DailyRecord[]): StreakStats {
     return { currentStreak: 0, bestStreak: 0, totalDays: 0 };
   }
 
-  const now = new Date();
   const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
   const yesterdayUtc = todayUtc - ONE_DAY_MS;
 

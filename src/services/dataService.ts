@@ -1,6 +1,7 @@
 import { SafeStorage } from './storage';
 import { DailyRecord, Music, User } from '../types';
 import { supabase, isSupabaseConfigured } from './supabase';
+import { getLocalDateString } from '../utils/date';
 
 const STORAGE_KEYS = {
   USER: '@dailytrack_user',
@@ -278,8 +279,8 @@ export class DataService {
   static async saveRecord(recordData: Omit<DailyRecord, 'id'> & { id?: string }): Promise<DailyRecord> {
     const records = await this.getRecords();
 
-    // REGRA DE NEGÓCIO: Data não pode ser futura
-    const todayStr = new Date().toISOString().split('T')[0];
+    // REGRA DE NEGÓCIO: Data não pode ser futura (fuso local do usuário)
+    const todayStr = getLocalDateString();
     if (recordData.data > todayStr) {
       throw new Error('Data no futuro não permitida! O registro diário só pode ser feito para o dia atual ou dias anteriores.');
     }

@@ -27,10 +27,19 @@ import * as Haptics from 'expo-haptics';
 import { DataService } from './src/services/dataService';
 import { DailyRecord, Music, User } from './src/types';
 import { calculateStreak } from './src/utils/streak';
-import { calculateMoodStats, calculateGenreStats, buildMonthCalendar, getTopArtistAndActiveDay } from './src/utils/stats';
+import { getLocalDateString } from './src/utils/date';
+import {
+  calculateMoodStats,
+  calculateGenreStats,
+  buildMonthCalendar,
+  getTopArtistAndActiveDay,
+  getMonthlyComparison,
+  getTopSongs,
+} from './src/utils/stats';
 import { calculateAchievements } from './src/utils/achievements';
 import { refreshStreakWidget } from './src/widgets/widgetTaskHandler';
 import { searchPublicMusics, PublicMusicResult } from './src/services/musicApi';
+import { SpotifyService } from './src/services/spotifyService';
 import { NotificationService } from './src/services/notificationService';
 import { AuthService } from './src/services/authService';
 
@@ -61,7 +70,7 @@ const MOOD_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
 
 export default function App() {
   const [currentTab, setCurrentTab] = useState<'feed' | 'mural' | 'explore' | 'profile'>('feed');
-  const [profileSubTab, setProfileSubTab] = useState<'summary' | 'achievements'>('summary');
+  const [profileSubTab, setProfileSubTab] = useState<'summary' | 'insights' | 'achievements'>('summary');
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [userSearchResults, setUserSearchResults] = useState<User[]>([]);
   const [isSearchingUsers, setIsSearchingUsers] = useState(false);
@@ -102,7 +111,7 @@ export default function App() {
   const [deleteConfirmRecord, setDeleteConfirmRecord] = useState<DailyRecord | null>(null);
   const [deleteAccountConfirmVisible, setDeleteAccountConfirmVisible] = useState(false);
   const [storyRecord, setStoryRecord] = useState<DailyRecord | null>(null);
-  const storyCardRef = useRef<View | null>(null);
+  const storyCardRef = useRef<any>(null);
 
   const showFeedback = (title: string, message: string, type: 'error' | 'success' | 'info' = 'info') => {
     setFeedbackModal({ visible: true, title, message, type });
@@ -110,7 +119,9 @@ export default function App() {
 
   // Formulário de Registro Diário
   const [selectedMusicId, setSelectedMusicId] = useState<string>('');
-  const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [selectedDate, setSelectedDate] = useState<string>(getLocalDateString());
+  const [selectedRating, setSelectedRating] = useState<number>(0);
+  const [recordTagsInput, setRecordTagsInput] = useState<string>('');
   const [selectedMood, setSelectedMood] = useState<typeof MOODS[number]>('Reflexivo');
   const [comment, setComment] = useState<string>('');
 
@@ -129,8 +140,9 @@ export default function App() {
   const [profileName, setProfileName] = useState('');
   const [profileEmail, setProfileEmail] = useState('');
   const [isReminderOn, setIsReminderOn] = useState(false);
+  const [isSpotifyConnected, setIsSpotifyConnected] = useState(false);
   const [reminderTime, setReminderTime] = useState('20:00');
-  const [todayStr, setTodayStr] = useState(() => new Date().toISOString().split('T')[0]);
+  const [todayStr, setTodayStr] = useState(() => getLocalDateString());
 
   // Filtros
   const [searchQuery, setSearchQuery] = useState('');
@@ -147,12 +159,14 @@ export default function App() {
       }
 
       setIsLoggedIn(true);
-      const [u, m, r, rem] = await Promise.all([
+      const [u, m, r, rem, spConn] = await Promise.all([
         DataService.getCurrentUser(),
         DataService.getMusics(),
         DataService.getRecords(),
         NotificationService.isReminderEnabled(),
+        SpotifyService.isConnected(),
       ]);
+      setIsSpotifyConnected(spConn);
       setCurrentUser(u);
       setProfileName(u?.nome || '');
       setProfileEmail(u?.email || '');
@@ -172,7 +186,7 @@ export default function App() {
   useEffect(() => {
     loadData();
     const timer = setInterval(() => {
-      const currentDay = new Date().toISOString().split('T')[0];
+      const currentDay = getLocalDateString();
       setTodayStr(prev => {
         if (prev !== currentDay) {
           loadData();
@@ -188,6 +202,8 @@ export default function App() {
   const moodStats = calculateMoodStats(records).slice(0, 3);
   const genreStats = calculateGenreStats(records).slice(0, 3);
   const { topArtist, mostActiveDay } = getTopArtistAndActiveDay(records);
+  const monthlyComparison = getMonthlyComparison(records);
+  const topSongs = getTopSongs(records).slice(0, 3);
   const achievements = calculateAchievements(records, streak);
   const onThisDayMemory = records.find(
     r => r.data.slice(5) === todayStr.slice(5) && r.data !== todayStr
@@ -367,20 +383,16 @@ export default function App() {
 
   const handleOpenNewRecord = () => {
     if (hasRegisteredToday) {
-      showFeedback(
-        'Registro de Hoje Concluído',
-        'Você já escolheu a sua música de hoje. Cada dia conta uma única vez para a sua linha do tempo. Deseja editar a entrada existente?',
-        [
-          { text: 'Agora não', style: 'cancel' },
-          {
-            text: 'Editar Entrada',
-            onPress: () => {
-              const todayRec = records.find(r => r.data === todayStr);
-              if (todayRec) handleOpenEditRecord(todayRec);
-            },
-          },
-        ]
-      );
+      const todayRec = records.find(r => r.data === todayStr);
+      if (todayRec) {
+        handleOpenEditRecord(todayRec);
+      } else {
+        showFeedback(
+          'Registro de Hoje Concluído',
+          'Você já escolheu a sua música de hoje. Cada dia conta uma única vez para a sua linha do tempo.',
+          'info'
+        );
+      }
       return;
     }
 
@@ -393,6 +405,8 @@ export default function App() {
     setEditingRecord(null);
     setSelectedDate(todayStr);
     setSelectedMood('Reflexivo');
+    setSelectedRating(0);
+    setRecordTagsInput('');
     setComment('');
     if (musics.length > 0) setSelectedMusicId(musics[0].id);
     setRecordModalVisible(true);
@@ -402,6 +416,8 @@ export default function App() {
     setEditingRecord(rec);
     setSelectedDate(rec.data);
     setSelectedMood(rec.humor);
+    setSelectedRating(rec.avaliacao || 0);
+    setRecordTagsInput(rec.tags ? rec.tags.join(', ') : '');
     setComment(rec.comentario || '');
     setSelectedMusicId(rec.musica_id);
     setRecordModalVisible(true);
@@ -742,7 +758,7 @@ export default function App() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor={PALETTE.bg} />
+      <StatusBar barStyle="light-content" />
 
       {/* CABEÇALHO EDITORIAL */}
       <View style={styles.header}>
@@ -1238,6 +1254,14 @@ export default function App() {
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
+              style={[styles.authTabBtn, profileSubTab === 'insights' && styles.authTabBtnActive]}
+              onPress={() => setProfileSubTab('insights')}
+            >
+              <Text style={[styles.authTabText, profileSubTab === 'insights' && styles.authTabTextActive]}>
+                Insights
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
               style={[styles.authTabBtn, profileSubTab === 'achievements' && styles.authTabBtnActive]}
               onPress={() => setProfileSubTab('achievements')}
             >
@@ -1247,7 +1271,50 @@ export default function App() {
             </TouchableOpacity>
           </View>
 
-          {profileSubTab === 'summary' ? (
+          {profileSubTab === 'insights' ? (
+            <View style={styles.insightsSection}>
+              <Text style={styles.catalogTitle}>Insights & Evolução</Text>
+              <View style={{ flexDirection: 'row', gap: 12, marginTop: 12, marginBottom: 14 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.insightSubTitle}>Este mês</Text>
+                  <Text style={styles.statNumber}>{monthlyComparison.currentMonthCount}</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.insightSubTitle}>Mês anterior</Text>
+                  <Text style={styles.statNumber}>{monthlyComparison.previousMonthCount}</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.insightSubTitle}>Variação</Text>
+                  <Text style={[styles.statNumber, { color: PALETTE.primary }]}>
+                    {monthlyComparison.delta >= 0 ? `+${monthlyComparison.delta}` : monthlyComparison.delta}
+                  </Text>
+                </View>
+              </View>
+
+              {topSongs.length > 0 && (
+                <View style={{ marginBottom: 14 }}>
+                  <Text style={styles.insightSubTitle}>Músicas mais registradas</Text>
+                  {topSongs.map((s, idx) => (
+                    <Text key={idx} style={[styles.apiResultMeta, { marginTop: 4 }]}>
+                      {idx + 1}. {s.titulo} — {s.artista} ({s.count}x)
+                    </Text>
+                  ))}
+                </View>
+              )}
+
+              <TouchableOpacity
+                style={styles.catalogAddButton}
+                onPress={() =>
+                  Share.share({
+                    message: `Minha Retrospectiva DailyTrack:\n• ${streak.totalDays} músicas registradas\n• Maior sequência: ${streak.bestStreak}d\n• Este mês: ${monthlyComparison.currentMonthCount} registros${topArtist ? `\n• Top artista: ${topArtist}` : ''}`,
+                  }).catch(() => {})
+                }
+              >
+                <Ionicons name="share-social-outline" size={15} color={PALETTE.cream} />
+                <Text style={styles.catalogAddButtonText}>Compartilhar retrospectiva</Text>
+              </TouchableOpacity>
+            </View>
+          ) : profileSubTab === 'summary' ? (
             <>
               <TouchableOpacity
                 style={[styles.catalogAddButton, { marginBottom: 16 }]}
@@ -1492,6 +1559,32 @@ export default function App() {
                 placeholderTextColor={PALETTE.textMuted}
                 multiline
                 numberOfLines={3}
+              />
+
+              <Text style={styles.fieldLabel}>Avaliação (Opcional)</Text>
+              <View style={{ flexDirection: 'row', gap: 10, marginBottom: 14 }}>
+                {[1, 2, 3, 4, 5].map(star => (
+                  <TouchableOpacity
+                    key={star}
+                    onPress={() => setSelectedRating(prev => (prev === star ? 0 : star))}
+                    style={{ paddingVertical: 4 }}
+                  >
+                    <Ionicons
+                      name={star <= selectedRating ? 'star' : 'star-outline'}
+                      size={22}
+                      color={star <= selectedRating ? PALETTE.primary : PALETTE.textMuted}
+                    />
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <Text style={styles.fieldLabel}>Tags (Opcional, separadas por vírgula)</Text>
+              <TextInput
+                style={[styles.inputField, { marginBottom: 16 }]}
+                value={recordTagsInput}
+                onChangeText={setRecordTagsInput}
+                placeholder="Ex: treino, foco, viagem"
+                placeholderTextColor={PALETTE.textMuted}
               />
 
               <TouchableOpacity style={styles.buttonSubmit} onPress={handleSaveRecord}>
@@ -1917,7 +2010,53 @@ export default function App() {
                 ))}
               </View>
 
-              {/* 3. APARÊNCIA */}
+              {/* 3. INTEGRAÇÕES MUSICAIS */}
+              <View style={styles.catalogSection}>
+                <Text style={styles.catalogTitle}>Integrações musicais (Opcional)</Text>
+                <Text style={styles.catalogDesc}>
+                  Spotify:{' '}
+                  {isSpotifyConnected
+                    ? 'Conectado'
+                    : SpotifyService.isConfigured()
+                      ? 'Desconectado'
+                      : 'Client ID não configurado (usando iTunes + manual)'}
+                </Text>
+                {isSpotifyConnected ? (
+                  <TouchableOpacity
+                    style={[styles.catalogAddButton, { borderColor: PALETTE.primary }]}
+                    onPress={async () => {
+                      await SpotifyService.disconnect();
+                      setIsSpotifyConnected(false);
+                      showFeedback('Spotify desconectado', 'A busca continuará funcionando via iTunes e cadastro manual.', 'info');
+                    }}
+                  >
+                    <Ionicons name="unlink-outline" size={15} color={PALETTE.primary} />
+                    <Text style={[styles.catalogAddButtonText, { color: PALETTE.primary }]}>
+                      Desconectar Spotify
+                    </Text>
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity
+                    style={styles.catalogAddButton}
+                    onPress={async () => {
+                      try {
+                        const ok = await SpotifyService.connectWithPKCE();
+                        setIsSpotifyConnected(ok);
+                        if (ok) {
+                          showFeedback('Spotify conectado', 'Agora você pode buscar faixas diretamente do Spotify.', 'success');
+                        }
+                      } catch (e: any) {
+                        showFeedback('Spotify', e.message || 'Não foi possível conectar.', 'info');
+                      }
+                    }}
+                  >
+                    <Ionicons name="musical-notes-outline" size={15} color={PALETTE.cream} />
+                    <Text style={styles.catalogAddButtonText}>Conectar Spotify (OAuth PKCE)</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+
+              {/* 4. APARÊNCIA */}
               <View style={styles.catalogSection}>
                 <Text style={styles.catalogTitle}>Aparência</Text>
                 <Text style={styles.catalogDesc}>Tema atual: Dark Velvet & Coral</Text>
@@ -3073,5 +3212,27 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1.5,
     borderColor: PALETTE.bg,
+  },
+  modalSheet: {
+    backgroundColor: PALETTE.surface,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 28,
+    borderTopWidth: 1,
+    borderColor: PALETTE.border,
+    maxHeight: '85%',
+  },
+  modalTitle: {
+    color: PALETTE.cream,
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  modalCloseBtn: {
+    padding: 4,
+  },
+  modalBody: {
+    marginTop: 12,
   },
 });

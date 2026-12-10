@@ -1,5 +1,11 @@
 import { describe, it, expect } from '@jest/globals';
-import { calculateMoodStats, calculateGenreStats, buildMonthCalendar } from '../utils/stats';
+import {
+  calculateMoodStats,
+  calculateGenreStats,
+  buildMonthCalendar,
+  getMonthlyComparison,
+  getTopSongs,
+} from '../utils/stats';
 import { DailyRecord } from '../types';
 
 const sampleRecords: DailyRecord[] = [
@@ -48,5 +54,16 @@ describe('stats utils', () => {
     expect(cal.days[0].hasRecord).toBe(true);
     expect(cal.days[1].hasRecord).toBe(true);
     expect(cal.days[10].hasRecord).toBe(false);
+  });
+
+  it('compara mês atual com mês anterior', () => {
+    const comp = getMonthlyComparison(sampleRecords, new Date(2026, 11, 10));
+    expect(comp).toEqual({ currentMonthCount: 3, previousMonthCount: 0, delta: 3 });
+  });
+
+  it('retorna músicas mais registradas', () => {
+    const songs = getTopSongs(sampleRecords);
+    expect(songs.length).toBe(3);
+    expect(songs[0].count).toBe(1);
   });
 });

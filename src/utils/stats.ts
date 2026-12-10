@@ -142,3 +142,54 @@ export function getTopArtistAndActiveDay(records: DailyRecord[]): {
 
   return { topArtist, mostActiveDay };
 }
+
+/**
+ * Compara a quantidade de registros do mês atual com o mês anterior.
+ */
+export function getMonthlyComparison(
+  records: DailyRecord[],
+  now: Date = new Date()
+): { currentMonthCount: number; previousMonthCount: number; delta: number } {
+  const curY = now.getFullYear();
+  const curM = now.getMonth() + 1;
+  const prevDate = new Date(curY, now.getMonth() - 1, 1);
+  const prevY = prevDate.getFullYear();
+  const prevM = prevDate.getMonth() + 1;
+
+  const curPrefix = `${curY}-${String(curM).padStart(2, '0')}`;
+  const prevPrefix = `${prevY}-${String(prevM).padStart(2, '0')}`;
+
+  let currentMonthCount = 0;
+  let previousMonthCount = 0;
+
+  for (const r of records) {
+    if (r.data.startsWith(curPrefix)) currentMonthCount++;
+    else if (r.data.startsWith(prevPrefix)) previousMonthCount++;
+  }
+
+  return {
+    currentMonthCount,
+    previousMonthCount,
+    delta: currentMonthCount - previousMonthCount,
+  };
+}
+
+/**
+ * Retorna as músicas mais registradas no histórico.
+ */
+export function getTopSongs(records: DailyRecord[]): Array<{ titulo: string; artista: string; count: number }> {
+  const map = new Map<string, { titulo: string; artista: string; count: number }>();
+  for (const r of records) {
+    const titulo = r.musica?.titulo?.trim();
+    const artista = r.musica?.artista?.trim() || '';
+    if (!titulo) continue;
+    const key = `${titulo.toLowerCase()}__${artista.toLowerCase()}`;
+    const existing = map.get(key);
+    if (existing) {
+      existing.count++;
+    } else {
+      map.set(key, { titulo, artista, count: 1 });
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => b.count - a.count);
+}
