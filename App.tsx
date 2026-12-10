@@ -42,6 +42,7 @@ import { searchPublicMusics, PublicMusicResult } from './src/services/musicApi';
 import { SpotifyService } from './src/services/spotifyService';
 import { NotificationService } from './src/services/notificationService';
 import { AuthService } from './src/services/authService';
+import { SocialService } from './src/services/socialService';
 
 const PALETTE = {
   bg: '#0c0a0d',
@@ -95,6 +96,8 @@ export default function App() {
   const [musicModalVisible, setMusicModalVisible] = useState(false);
   const [profileModalVisible, setProfileModalVisible] = useState(false);
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
+  const [legalModalVisible, setLegalModalVisible] = useState(false);
+  const [followingIds, setFollowingIds] = useState<string[]>([]);
   const [authModalVisible, setAuthModalVisible] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [authName, setAuthName] = useState('');
@@ -167,6 +170,10 @@ export default function App() {
         SpotifyService.isConnected(),
       ]);
       setIsSpotifyConnected(spConn);
+      if (u?.id) {
+        const fIds = await SocialService.getFollowingIds(u.id);
+        setFollowingIds(fIds);
+      }
       setCurrentUser(u);
       setProfileName(u?.nome || '');
       setProfileEmail(u?.email || '');
@@ -1078,11 +1085,39 @@ export default function App() {
                     Voltar para busca
                   </Text>
                 </TouchableOpacity>
-                <Text style={styles.subHeaderTitle}>Mural de {selectedPublicUser.nome}</Text>
-                <Text style={styles.subHeaderDesc}>
-                  {publicUserRecords.length} {publicUserRecords.length === 1 ? 'música postada' : 'músicas postadas'} •{' '}
-                  {calculateStreak(publicUserRecords).currentStreak}d de sequência
-                </Text>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.subHeaderTitle}>Mural de {selectedPublicUser.nome}</Text>
+                    <Text style={styles.subHeaderDesc}>
+                      {publicUserRecords.length} {publicUserRecords.length === 1 ? 'música postada' : 'músicas postadas'} •{' '}
+                      {calculateStreak(publicUserRecords).currentStreak}d de sequência
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={[
+                      styles.profileEditButton,
+                      followingIds.includes(selectedPublicUser.id) && { borderColor: PALETTE.primary },
+                    ]}
+                    onPress={async () => {
+                      if (!currentUser?.id) return;
+                      const nowFollowing = await SocialService.toggleFollow(currentUser.id, selectedPublicUser.id);
+                      setFollowingIds(prev =>
+                        nowFollowing
+                          ? [...prev, selectedPublicUser.id]
+                          : prev.filter(id => id !== selectedPublicUser.id)
+                      );
+                    }}
+                  >
+                    <Text
+                      style={[
+                        styles.profileEditButtonText,
+                        followingIds.includes(selectedPublicUser.id) && { color: PALETTE.primary },
+                      ]}
+                    >
+                      {followingIds.includes(selectedPublicUser.id) ? 'Seguindo' : 'Seguir'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
               </View>
 
               {loadingPublicUser ? (
@@ -2087,6 +2122,16 @@ export default function App() {
               <View style={[styles.catalogSection, { marginTop: 14 }]}>
                 <Text style={styles.catalogTitle}>Sobre o DailyTrack</Text>
                 <Text style={styles.catalogDesc}>Versão 1.0.0 • Diário Musical</Text>
+                <TouchableOpacity
+                  style={[styles.catalogAddButton, { marginTop: 8 }]}
+                  onPress={() => {
+                    setSettingsModalVisible(false);
+                    setLegalModalVisible(true);
+                  }}
+                >
+                  <Ionicons name="document-text-outline" size={15} color={PALETTE.cream} />
+                  <Text style={styles.catalogAddButtonText}>Política de Privacidade e Termos</Text>
+                </TouchableOpacity>
               </View>
 
               {/* 6. ZONA DE PERIGO */}
@@ -2110,6 +2155,35 @@ export default function App() {
                   </Text>
                 </TouchableOpacity>
               </View>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MODAL DE POLÍTICA DE PRIVACIDADE E TERMOS (LGPD) */}
+      <Modal visible={legalModalVisible} animationType="slide" transparent>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Privacidade e Termos</Text>
+              <TouchableOpacity onPress={() => setLegalModalVisible(false)} style={styles.modalCloseBtn}>
+                <Ionicons name="close" size={20} color={PALETTE.textSecondary} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={styles.modalBody}>
+              <Text style={styles.catalogTitle}>Política de Privacidade (LGPD)</Text>
+              <Text style={[styles.catalogDesc, { marginTop: 6, lineHeight: 20 }]}>
+                O DailyTrack coleta apenas nome, e-mail, foto de perfil opcional e seus registros musicais diários para
+                manter seu diário, estatísticas e sequência (streak). Seus dados não são vendidos a terceiros. Você
+                pode exportar uma cópia em JSON ou excluir sua conta e todos os registros a qualquer momento em
+                Configurações.
+              </Text>
+              <Text style={[styles.catalogTitle, { marginTop: 18 }]}>Termos de Uso</Text>
+              <Text style={[styles.catalogDesc, { marginTop: 6, lineHeight: 20, marginBottom: 20 }]}>
+                O aplicativo oferece busca via APIs públicas/Spotify opcional e registro manual. As prévias de áudio e
+                capas pertencem aos respectivos detentores de direitos. Ao utilizar o app, você concorda em manter o
+                uso pessoal e respeitoso na aba Explorar.
+              </Text>
             </ScrollView>
           </View>
         </View>

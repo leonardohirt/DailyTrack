@@ -1,5 +1,5 @@
 import * as AuthSession from 'expo-auth-session';
-import { SafeStorage } from './storage';
+import { SafeSecureStorage } from './storage';
 import { PublicMusicResult } from './musicApi';
 
 const SPOTIFY_TOKEN_KEY = '@dailytrack_spotify_tokens';
@@ -22,7 +22,7 @@ export class SpotifyService {
   }
 
   static async getTokens(): Promise<SpotifyTokens | null> {
-    const raw = await SafeStorage.getItem(SPOTIFY_TOKEN_KEY);
+    const raw = await SafeSecureStorage.getItem(SPOTIFY_TOKEN_KEY);
     if (!raw) return null;
     try {
       return JSON.parse(raw);
@@ -37,7 +37,7 @@ export class SpotifyService {
   }
 
   static async disconnect(): Promise<void> {
-    await SafeStorage.removeItem(SPOTIFY_TOKEN_KEY);
+    await SafeSecureStorage.removeItem(SPOTIFY_TOKEN_KEY);
   }
 
   static async connectWithPKCE(): Promise<boolean> {
@@ -77,7 +77,7 @@ export class SpotifyService {
       expires_at: Date.now() + expiresIn * 1000,
     };
 
-    await SafeStorage.setItem(SPOTIFY_TOKEN_KEY, JSON.stringify(tokens));
+    await SafeSecureStorage.setItem(SPOTIFY_TOKEN_KEY, JSON.stringify(tokens));
     return true;
   }
 
@@ -109,7 +109,7 @@ export class SpotifyService {
         refresh_token: refreshed.refreshToken || tokens.refresh_token,
         expires_at: Date.now() + expiresIn * 1000,
       };
-      await SafeStorage.setItem(SPOTIFY_TOKEN_KEY, JSON.stringify(updated));
+      await SafeSecureStorage.setItem(SPOTIFY_TOKEN_KEY, JSON.stringify(updated));
       return updated.access_token;
     } catch {
       await this.disconnect();

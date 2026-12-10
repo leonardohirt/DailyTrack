@@ -10,11 +10,16 @@ const STORAGE_KEYS = {
   OFFLINE_QUEUE: '@dailytrack_offline_queue',
 };
 
-// Usuário padrão
+// Usuário local padrão (sem dados pessoais reais)
 const INITIAL_USER: User = {
-  id: 'b007e197-ed43-4128-b923-f86395207654',
-  nome: 'Leonardo Hirt Moraes',
-  email: 'leonardo@diariomusical.app',
+  id: '00000000-0000-0000-0000-000000000000',
+  nome: 'Usuário Local',
+  email: 'local@dailytrack.app',
+};
+
+const isSafeHttpsUrl = (url?: string): boolean => {
+  if (!url) return true;
+  return url.trim().startsWith('https://');
 };
 
 export class DataService {
@@ -162,6 +167,9 @@ export class DataService {
   static async createMusic(music: Omit<Music, 'id'>): Promise<Music> {
     if (!music.titulo || !music.titulo.trim()) {
       throw new Error('O título da música é obrigatório.');
+    }
+    if (!isSafeHttpsUrl(music.capa_url)) {
+      throw new Error('A URL da capa deve usar protocolo seguro (https://).');
     }
     if (!music.artista || !music.artista.trim()) {
       throw new Error('O nome do artista é obrigatório.');

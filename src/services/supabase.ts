@@ -2,8 +2,8 @@ import 'react-native-url-polyfill/auto';
 import { createClient } from '@supabase/supabase-js';
 import { SafeStorage } from './storage';
 
-export const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://cbkgltichrmdpptkpcha.supabase.co';
-export const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || 'sb_publishable_4gqtN3xTYMaVjwyq_qXKiA_M7msBJ7G';
+export const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
+export const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
 
 export const isSupabaseConfigured = () => {
   return (

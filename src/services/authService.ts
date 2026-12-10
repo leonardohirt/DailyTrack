@@ -1,6 +1,6 @@
 import { supabase, isSupabaseConfigured } from './supabase';
 import { DataService } from './dataService';
-import { SafeStorage } from './storage';
+import { SafeSecureStorage } from './storage';
 import { User } from '../types';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -14,8 +14,8 @@ export class AuthService {
     if (!EMAIL_REGEX.test(email.trim())) {
       throw new Error('Informe um e-mail válido.');
     }
-    if (!password || password.length < 6) {
-      throw new Error('A senha deve ter pelo menos 6 caracteres.');
+    if (!password || password.length < 8) {
+      throw new Error('A senha deve ter pelo menos 8 caracteres.');
     }
   }
 
@@ -40,7 +40,7 @@ export class AuthService {
       email: data.user.email || email.trim(),
     };
 
-    await SafeStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
+    await SafeSecureStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
     await DataService.saveUser(user).catch(() => {});
     return user;
   }
@@ -69,8 +69,8 @@ export class AuthService {
       email: data.user.email || email.trim(),
     };
 
-    await SafeStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
-    await SafeStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
+    await SafeSecureStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
+    await SafeSecureStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
     await DataService.saveUser(user).catch(() => {});
     return user;
   }
@@ -79,7 +79,7 @@ export class AuthService {
     if (isSupabaseConfigured()) {
       await supabase.auth.signOut().catch(() => {});
     }
-    await SafeStorage.removeItem(SESSION_USER_KEY);
+    await SafeSecureStorage.removeItem(SESSION_USER_KEY);
     await DataService.clearLocalData();
   }
 
@@ -94,14 +94,14 @@ export class AuthService {
             nome: (authUser.user_metadata?.nome as string) || authUser.email?.split('@')[0] || 'Usuário',
             email: authUser.email || '',
           };
-          await SafeStorage.setItem(SESSION_USER_KEY, JSON.stringify(u));
+          await SafeSecureStorage.setItem(SESSION_USER_KEY, JSON.stringify(u));
           return u;
         }
       } catch {
         // fallback to local session
       }
     }
-    const raw = await SafeStorage.getItem(SESSION_USER_KEY);
+    const raw = await SafeSecureStorage.getItem(SESSION_USER_KEY);
     if (!raw) return null;
     try {
       return JSON.parse(raw);
