@@ -15,12 +15,16 @@ export const isSupabaseConfigured = () => {
   );
 };
 
-// Usa SafeStorage para persistir sessão com fallback em memória sem quebrar no Expo Go
-export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-  auth: {
-    storage: SafeStorage,
-    persistSession: true,
-    autoRefreshToken: true,
-    detectSessionInUrl: false,
-  },
-});
+// Evita crash no startup se as variáveis EXPO_PUBLIC_* não estiverem injetadas no build EAS
+export const supabase = createClient(
+  isSupabaseConfigured() ? SUPABASE_URL : 'https://placeholder.supabase.co',
+  isSupabaseConfigured() ? SUPABASE_ANON_KEY : 'placeholder-anon-key',
+  {
+    auth: {
+      storage: SafeStorage,
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: false,
+    },
+  }
+);
