@@ -33,12 +33,19 @@ A proposta do aplicativo é transformar a relação diária com a música em um 
 * [x] Sincronização automática em nuvem via Supabase com isolamento de sessão
 * [x] Integração com API pública de streaming/música (busca instantânea de faixas e capas HD sem tokens)
 * [x] Filtros combinatórios avançados por múltiplos gêneros selecionáveis simultaneamente na mesma tela
-* [x] Notificações e lembretes diários configuráveis (20:00) para manter o streak
-* [x] Compartilhamento nativo do card do dia em redes sociais (Instagram Stories / WhatsApp)
+* [x] Notificações e lembretes diários configuráveis (`18:00`, `20:00`, `22:00`) para manter o streak
+* [x] Compartilhamento nativo do card do dia em imagem PNG (Instagram Stories / WhatsApp)
+* [x] Autenticação Supabase Auth com isolamento de dados por usuário e armazenamento seguro (`expo-secure-store`)
+* [x] Integração opcional com Spotify (OAuth 2.0 PKCE) + preview de áudio de 30s (`expo-audio`)
+* [x] Aba **Explorar** (busca por nome de usuário, mural público e botão Seguir/Seguindo)
+* [x] Aba **Perfil** organizada em sub-abas (**Resumo**, **Insights** e **Conquistas** com 12 medalhas)
+* [x] Widget Android 2×1 (`StreakWidget`) com atualização automática
+* [x] Conformidade LGPD (exportação em JSON, exclusão de conta/dados e Política de Privacidade)
+* [x] CI/CD no GitHub Actions (`.github/workflows/ci.yml`) com `tsc`, `npm test` (21 testes) e `npm audit`
 
 ## Download do APK
 
-O APK de instalação para Android (versão 1.0.0) está disponível na página de [Releases do repositório](https://github.com/leonardohirt/DailyTrack/releases).
+O APK de instalação para Android (versão 1.1.0) está disponível na página de [Releases do repositório](https://github.com/leonardohirt/DailyTrack/releases) e também via [EAS Build](https://expo.dev/accounts/hirt12/projects/dailytrack/builds/144ff6f6-fea6-42a4-a8bc-f008545a23e1).
 
 Para instalar: baixe o arquivo `.apk` no celular, abra-o e autorize a instalação de fontes desconhecidas.
 
