@@ -1,5 +1,7 @@
 # DailyTrack 🎵
 
+> 📱 **Download do APK (Release):** [Baixar última versão no GitHub Releases](https://github.com/leonardohirt/DailyTrack/releases/latest)
+
 ## Sobre o app
 
 O **DailyTrack** é um aplicativo mobile focado no registro do hábito de escuta musical diária, formação de um acervo afetivo pessoal e acompanhamento de consistência (*streaks*). O usuário seleciona a música que marcou o seu dia, atribui um humor (*mood*), adiciona um comentário reflexivo e constrói um histórico sonoro ao longo dos meses.
