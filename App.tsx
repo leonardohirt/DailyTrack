@@ -43,6 +43,7 @@ import { SpotifyService } from './src/services/spotifyService';
 import { NotificationService } from './src/services/notificationService';
 import { AuthService } from './src/services/authService';
 import { SocialService } from './src/services/socialService';
+import { SafeStorage } from './src/services/storage';
 
 const PALETTE = {
   bg: '#0c0a0d',
@@ -98,6 +99,16 @@ export default function App() {
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
   const [legalModalVisible, setLegalModalVisible] = useState(false);
   const [followingIds, setFollowingIds] = useState<string[]>([]);
+  const [followersIds, setFollowersIds] = useState<string[]>([]);
+  const [connectionsModal, setConnectionsModal] = useState<{
+    visible: boolean;
+    title: string;
+    users: User[];
+    loading: boolean;
+  }>({ visible: false, title: '', users: [], loading: false });
+  const [onboardingVisible, setOnboardingVisible] = useState(false);
+  const [onboardingStep, setOnboardingStep] = useState(0);
+  const [selectedMoodFilter, setSelectedMoodFilter] = useState<string | null>(null);
   const [authModalVisible, setAuthModalVisible] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [authName, setAuthName] = useState('');
@@ -114,6 +125,7 @@ export default function App() {
   const [deleteConfirmRecord, setDeleteConfirmRecord] = useState<DailyRecord | null>(null);
   const [deleteAccountConfirmVisible, setDeleteAccountConfirmVisible] = useState(false);
   const [storyRecord, setStoryRecord] = useState<DailyRecord | null>(null);
+  const [storyTemplate, setStoryTemplate] = useState<'cover' | 'streak' | 'week'>('cover');
   const storyCardRef = useRef<any>(null);
 
   const showFeedback = (title: string, message: string, type: 'error' | 'success' | 'info' = 'info') => {
@@ -171,8 +183,17 @@ export default function App() {
       ]);
       setIsSpotifyConnected(spConn);
       if (u?.id) {
-        const fIds = await SocialService.getFollowingIds(u.id);
+        const [fIds, flwIds, seenOnboarding] = await Promise.all([
+          SocialService.getFollowingIds(u.id),
+          SocialService.getFollowersIds(u.id),
+          SafeStorage.getItem(`@dailytrack_onboarding_seen_${u.id}`),
+        ]);
         setFollowingIds(fIds);
+        setFollowersIds(flwIds);
+        if (!seenOnboarding) {
+          setOnboardingStep(0);
+          setOnboardingVisible(true);
+        }
       }
       setCurrentUser(u);
       setProfileName(u?.nome || '');
@@ -458,6 +479,11 @@ export default function App() {
     }
 
     try {
+      const parsedTags = recordTagsInput
+        .split(',')
+        .map(t => t.trim())
+        .filter(Boolean);
+
       await DataService.saveRecord({
         id: editingRecord?.id,
         usuario_id: currentUser?.id || 'b007e197-ed43-4128-b923-f86395207654',
@@ -465,6 +491,8 @@ export default function App() {
         data: selectedDate,
         humor: selectedMood,
         comentario: comment,
+        avaliacao: selectedRating > 0 ? selectedRating : undefined,
+        tags: parsedTags.length > 0 ? parsedTags : undefined,
       });
 
       if (Platform.OS !== 'web') {
@@ -605,6 +633,21 @@ export default function App() {
     showFeedback('Conta excluída', 'Seus dados foram removidos deste dispositivo e do servidor.');
   };
 
+  const handleOpenConnections = async (type: 'following' | 'followers') => {
+    const ids = type === 'following' ? followingIds : followersIds;
+    const title = type === 'following' ? 'Seguindo' : 'Seguidores';
+    setConnectionsModal({ visible: true, title, users: [], loading: true });
+    const users = await SocialService.getUsersByIds(ids);
+    setConnectionsModal({ visible: true, title, users, loading: false });
+  };
+
+  const handleCloseOnboarding = async () => {
+    setOnboardingVisible(false);
+    if (currentUser?.id) {
+      await SafeStorage.setItem(`@dailytrack_onboarding_seen_${currentUser.id}`, 'true');
+    }
+  };
+
   const handleOpenStreaming = async (titulo?: string, artista?: string) => {
     if (!titulo) return;
     const query = encodeURIComponent(`${titulo} ${artista || ''}`.trim());
@@ -645,6 +688,9 @@ export default function App() {
       const musicGenre = r.musica?.genero || '';
       if (!selectedGenres.includes(musicGenre)) return false;
     }
+    if (selectedMoodFilter && r.humor !== selectedMoodFilter) {
+      return false;
+    }
 
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
@@ -652,9 +698,30 @@ export default function App() {
       r.musica?.titulo.toLowerCase().includes(q) ||
       r.musica?.artista.toLowerCase().includes(q) ||
       r.humor.toLowerCase().includes(q) ||
-      (r.musica?.genero && r.musica.genero.toLowerCase().includes(q))
+      (r.musica?.genero && r.musica.genero.toLowerCase().includes(q)) ||
+      (r.tags && r.tags.some(t => t.toLowerCase().includes(q)))
     );
   });
+
+  const formatShortDatePt = (isoDate: string) => {
+    const parts = isoDate.split('-');
+    if (parts.length !== 3) return isoDate;
+    const months = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+    return `${parseInt(parts[2], 10)} ${months[parseInt(parts[1], 10) - 1] || parts[1]}`;
+  };
+
+  const formatLongDatePt = (isoDate?: string) => {
+    if (!isoDate) return '';
+    const parts = isoDate.split('-');
+    if (parts.length !== 3) return isoDate;
+    const months = [
+      'janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho',
+      'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro',
+    ];
+    return `${parseInt(parts[2], 10)} de ${months[parseInt(parts[1], 10) - 1] || parts[1]} de ${parts[0]}`;
+  };
+
+  const nextAchievement = achievements.find(a => !a.unlocked) || null;
 
   const formatDisplayDate = (isoDate: string) => {
     const parts = isoDate.split('-');
@@ -683,9 +750,10 @@ export default function App() {
           style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 22 }}
         >
           <View style={styles.authHero}>
-            <View style={styles.authLogoBadge}>
-              <Ionicons name="musical-notes" size={24} color={PALETTE.primary} />
-            </View>
+            <Image
+              source={require('./assets/icon.png')}
+              style={{ width: 64, height: 64, borderRadius: 16, marginBottom: 12 }}
+            />
             <Text style={styles.authBrandTitle}>DailyTrack</Text>
             <Text style={styles.authBrandSubtitle}>
               {authMode === 'login'
@@ -911,6 +979,21 @@ export default function App() {
                     </Text>
                   ) : null}
 
+                  {(Boolean(item.avaliacao) || (item.tags && item.tags.length > 0)) && (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6, marginBottom: 4 }}>
+                      {Boolean(item.avaliacao) && (
+                        <View style={styles.genreChip}>
+                          <Text style={styles.genreChipText}>★ {item.avaliacao}/5</Text>
+                        </View>
+                      )}
+                      {item.tags?.map((tag, tIdx) => (
+                        <View key={tIdx} style={styles.genreChip}>
+                          <Text style={styles.genreChipText}>#{tag}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+
                   <View style={styles.entryActions}>
                     <TouchableOpacity
                       style={styles.textAction}
@@ -1057,7 +1140,7 @@ export default function App() {
                   style={styles.muralImage}
                 />
                 <View style={styles.muralMeta}>
-                  <Text style={styles.muralDateText}>{item.data.slice(5)}</Text>
+                  <Text style={styles.muralDateText}>{formatShortDatePt(item.data)}</Text>
                   <Ionicons name={MOOD_ICONS[item.humor] || 'ellipse-outline'} size={10} color="#fff" />
                 </View>
               </TouchableOpacity>
@@ -1123,7 +1206,7 @@ export default function App() {
               {loadingPublicUser ? (
                 <ActivityIndicator size="large" color={PALETTE.primary} style={{ marginTop: 40 }} />
               ) : (
-                <FlatList
+              <FlatList
                   data={publicUserRecords}
                   numColumns={3}
                   keyExtractor={item => item.id}
@@ -1173,6 +1256,20 @@ export default function App() {
                 />
                 {isSearchingUsers && <ActivityIndicator size="small" color={PALETTE.primary} />}
               </View>
+
+              {!hasRegisteredToday && streak.currentStreak > 0 && (
+                <TouchableOpacity
+                  style={[styles.catalogSection, { marginHorizontal: 18, marginBottom: 12, borderColor: PALETTE.primary }]}
+                  onPress={handleOpenNewRecord}
+                >
+                  <Text style={[styles.catalogTitle, { color: PALETTE.primary }]}>
+                    Seu streak está em risco
+                  </Text>
+                  <Text style={styles.catalogDesc}>
+                    Você tem {streak.currentStreak} dias seguidos. Toque aqui para registrar a música de hoje.
+                  </Text>
+                </TouchableOpacity>
+              )}
 
               <FlatList
                 data={userSearchResults}
@@ -1234,7 +1331,9 @@ export default function App() {
             </TouchableOpacity>
             <View style={styles.profileIdentityTexts}>
               <Text style={styles.profileUserName}>{currentUser?.nome || 'Usuário'}</Text>
-              <Text style={styles.profileUserEmail}>{currentUser?.email || 'email@diariomusical.app'}</Text>
+              <Text style={styles.profileUserEmail}>
+                Diário Musical • {streak.totalDays} {streak.totalDays === 1 ? 'registro' : 'registros'}
+              </Text>
             </View>
             <TouchableOpacity
               style={styles.profileEditButton}
@@ -1269,7 +1368,7 @@ export default function App() {
             <View style={styles.statMetric}>
               <Text style={[styles.statNumber, { color: PALETTE.primary }]}>{streak.currentStreak}d</Text>
               <Text style={styles.statDescription}>
-                {hasRegisteredToday ? 'Hoje concluído' : 'Sequência ativa'}
+                {hasRegisteredToday ? 'Hoje: concluído' : 'Sequência ativa'}
               </Text>
             </View>
             <View style={styles.statMetricDivider} />
@@ -1277,6 +1376,21 @@ export default function App() {
               <Text style={styles.statNumber}>{streak.bestStreak}d</Text>
               <Text style={styles.statDescription}>Melhor marca</Text>
             </View>
+          </View>
+
+          <View style={{ flexDirection: 'row', gap: 10, marginBottom: 14 }}>
+            <TouchableOpacity
+              style={[styles.catalogAddButton, { flex: 1 }]}
+              onPress={() => handleOpenConnections('following')}
+            >
+              <Text style={styles.catalogAddButtonText}>{followingIds.length} Seguindo</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.catalogAddButton, { flex: 1 }]}
+              onPress={() => handleOpenConnections('followers')}
+            >
+              <Text style={styles.catalogAddButtonText}>{followersIds.length} Seguidores</Text>
+            </TouchableOpacity>
           </View>
 
           <View style={[styles.authTabRow, { marginBottom: 16 }]}>
@@ -1369,6 +1483,12 @@ export default function App() {
               ) : (
                 <View style={styles.insightsSection}>
                   <Text style={styles.catalogTitle}>Resumo Musical</Text>
+                  {records.length < 3 ? (
+                    <Text style={[styles.catalogDesc, { marginTop: 6 }]}>
+                      Dados insuficientes — registre pelo menos 3 dias para visualizar sua distribuição de humores e gêneros.
+                    </Text>
+                  ) : (
+                    <>
               {(topArtist || mostActiveDay) && (
                 <View style={{ flexDirection: 'row', gap: 12, marginTop: 8, marginBottom: 6 }}>
                   {topArtist && (
@@ -1413,6 +1533,8 @@ export default function App() {
                   ))}
                 </View>
               )}
+                    </>
+                  )}
             </View>
           )}
             </>
@@ -1422,6 +1544,17 @@ export default function App() {
             <Text style={styles.catalogDesc}>
               {achievements.filter(a => a.unlocked).length} de {achievements.length} medalhas desbloqueadas.
             </Text>
+            {nextAchievement && (
+              <View style={[styles.catalogSection, { marginTop: 10, borderColor: PALETTE.primary }]}>
+                <Text style={[styles.insightSubTitle, { color: PALETTE.primary, marginBottom: 2 }]}>
+                  Próxima conquista
+                </Text>
+                <Text style={styles.achievementTitle}>{nextAchievement.title}</Text>
+                <Text style={styles.achievementDesc}>
+                  {nextAchievement.description} • {nextAchievement.progressLabel}
+                </Text>
+              </View>
+            )}
             <View style={styles.achievementsGrid}>
               {achievements.map(badge => (
                 <View
@@ -1431,13 +1564,21 @@ export default function App() {
                   <Ionicons
                     name={badge.icon as any}
                     size={20}
-                    color={badge.unlocked ? PALETTE.primary : PALETTE.textMuted}
+                    color={badge.unlocked ? PALETTE.primary : PALETTE.textSecondary}
                   />
-                  <Text style={[styles.achievementTitle, !badge.unlocked && { color: PALETTE.textMuted }]}>
+                  <Text style={[styles.achievementTitle, !badge.unlocked && { color: PALETTE.textSecondary }]}>
                     {badge.title}
                   </Text>
                   <Text style={styles.achievementDesc} numberOfLines={2}>
                     {badge.description}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.achievementDesc,
+                      { color: badge.unlocked ? PALETTE.primary : PALETTE.textSecondary, marginTop: 2, fontWeight: '600' },
+                    ]}
+                  >
+                    {badge.unlocked ? 'Conquistada' : badge.progressLabel}
                   </Text>
                 </View>
               ))}
@@ -1454,8 +1595,10 @@ export default function App() {
           onPress={handleOpenNewRecord}
           activeOpacity={0.85}
         >
-          <Ionicons name="add" size={18} color="#ffffff" />
-          <Text style={styles.floatingActionText}>Registrar hoje</Text>
+          <Ionicons name={hasRegisteredToday ? 'create-outline' : 'add'} size={18} color="#ffffff" />
+          <Text style={styles.floatingActionText}>
+            {hasRegisteredToday ? 'Editar música de hoje' : 'Registrar hoje'}
+          </Text>
         </TouchableOpacity>
       )}
 
@@ -1855,6 +1998,24 @@ export default function App() {
       <Modal visible={Boolean(storyRecord)} animationType="fade" transparent>
         <View style={styles.feedbackBackdrop}>
           <View style={{ width: '100%', maxWidth: 340, alignItems: 'center' }}>
+            <View style={[styles.authTabRow, { width: '100%', marginBottom: 10 }]}>
+              {[
+                { key: 'cover', label: 'Capa Grande' },
+                { key: 'streak', label: 'Streak' },
+                { key: 'week', label: 'Semana' },
+              ].map(tpl => (
+                <TouchableOpacity
+                  key={tpl.key}
+                  style={[styles.authTabBtn, storyTemplate === tpl.key && styles.authTabBtnActive]}
+                  onPress={() => setStoryTemplate(tpl.key as 'cover' | 'streak' | 'week')}
+                >
+                  <Text style={[styles.authTabText, storyTemplate === tpl.key && styles.authTabTextActive]}>
+                    {tpl.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
             <View ref={storyCardRef} collapsable={false} style={styles.storyCard}>
               <View style={styles.storyTopRow}>
                 <Text style={styles.storyBrand}>DailyTrack</Text>
@@ -1864,39 +2025,103 @@ export default function App() {
                 </View>
               </View>
 
-              <Image
-                source={{
-                  uri:
-                    storyRecord?.musica?.capa_url ||
-                    'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80',
-                }}
-                style={styles.storyCover}
-              />
+              {storyTemplate === 'streak' ? (
+                <View style={{ alignItems: 'center', paddingVertical: 16 }}>
+                  <Text style={{ color: PALETTE.primary, fontSize: 48, fontWeight: '800' }}>
+                    {streak.currentStreak}d
+                  </Text>
+                  <Text style={{ color: PALETTE.textSecondary, fontSize: 13, marginBottom: 16 }}>
+                    de sequência musical ativa
+                  </Text>
+                  <Image
+                    source={{
+                      uri:
+                        storyRecord?.musica?.capa_url ||
+                        'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80',
+                    }}
+                    style={{ width: 96, height: 96, borderRadius: 12, marginBottom: 12 }}
+                  />
+                  <Text style={[styles.storyTitle, { textAlign: 'center' }]} numberOfLines={2}>
+                    {storyRecord?.musica?.titulo}
+                  </Text>
+                  <Text style={[styles.storyArtist, { textAlign: 'center', marginBottom: 8 }]} numberOfLines={1}>
+                    {storyRecord?.musica?.artista}
+                  </Text>
+                </View>
+              ) : storyTemplate === 'week' ? (
+                <View style={{ paddingVertical: 8 }}>
+                  <Text style={[styles.insightSubTitle, { color: PALETTE.primary, marginBottom: 10 }]}>
+                    Resumo da semana • {records.slice(0, 7).length} registros
+                  </Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 14 }}>
+                    {records.slice(0, 6).map(r => (
+                      <Image
+                        key={r.id}
+                        source={{
+                          uri:
+                            r.musica?.capa_url ||
+                            'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80',
+                        }}
+                        style={{ width: '31%', aspectRatio: 1, borderRadius: 8 }}
+                      />
+                    ))}
+                  </View>
+                  <Text style={styles.storyTitle} numberOfLines={1}>
+                    Destaque: {storyRecord?.musica?.titulo}
+                  </Text>
+                  <Text style={styles.storyArtist} numberOfLines={1}>
+                    {storyRecord?.musica?.artista}
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  <Image
+                    source={{
+                      uri:
+                        storyRecord?.musica?.capa_url ||
+                        'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80',
+                    }}
+                    style={styles.storyCover}
+                  />
 
-              <Text style={styles.storyTitle} numberOfLines={2}>
-                {storyRecord?.musica?.titulo}
-              </Text>
-              <Text style={styles.storyArtist} numberOfLines={1}>
-                {storyRecord?.musica?.artista}
-              </Text>
+                  <Text style={styles.storyTitle} numberOfLines={2}>
+                    {storyRecord?.musica?.titulo}
+                  </Text>
+                  <Text style={styles.storyArtist} numberOfLines={1}>
+                    {storyRecord?.musica?.artista}
+                  </Text>
+                </>
+              )}
 
               <View style={styles.storyMetaRow}>
-                <View style={styles.storyMoodPill}>
-                  <Ionicons
-                    name={storyRecord ? MOOD_ICONS[storyRecord.humor] || 'ellipse-outline' : 'ellipse-outline'}
-                    size={12}
-                    color={PALETTE.cream}
-                  />
-                  <Text style={styles.storyMoodText}>{storyRecord?.humor}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <View style={styles.storyMoodPill}>
+                    <Ionicons
+                      name={storyRecord ? MOOD_ICONS[storyRecord.humor] || 'ellipse-outline' : 'ellipse-outline'}
+                      size={12}
+                      color={PALETTE.cream}
+                    />
+                    <Text style={styles.storyMoodText}>{storyRecord?.humor}</Text>
+                  </View>
+                  {Boolean(storyRecord?.avaliacao) && (
+                    <View style={styles.storyMoodPill}>
+                      <Ionicons name="star" size={11} color={PALETTE.primary} />
+                      <Text style={styles.storyMoodText}>{storyRecord?.avaliacao}/5</Text>
+                    </View>
+                  )}
                 </View>
-                <Text style={styles.storyDate}>{storyRecord?.data}</Text>
+                <Text style={styles.storyDate}>{formatLongDatePt(storyRecord?.data)}</Text>
               </View>
 
-              {Boolean(storyRecord?.comentario) && (
+              {Boolean(storyRecord?.comentario) && storyTemplate === 'cover' && (
                 <Text style={styles.storyComment} numberOfLines={3}>
                   "{storyRecord?.comentario}"
                 </Text>
               )}
+
+              <Text style={{ color: PALETTE.textMuted, fontSize: 10, textAlign: 'right', marginTop: 12 }}>
+                @dailytrackbrasil
+              </Text>
             </View>
 
             <View style={{ flexDirection: 'row', gap: 10, width: '100%', marginTop: 14 }}>
@@ -2086,7 +2311,7 @@ export default function App() {
                     }}
                   >
                     <Ionicons name="musical-notes-outline" size={15} color={PALETTE.cream} />
-                    <Text style={styles.catalogAddButtonText}>Conectar Spotify (OAuth PKCE)</Text>
+                    <Text style={styles.catalogAddButtonText}>Conectar Spotify</Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -2100,7 +2325,7 @@ export default function App() {
               {/* 4. DADOS */}
               <View style={[styles.catalogSection, { marginTop: 14 }]}>
                 <Text style={styles.catalogTitle}>Dados e Privacidade (LGPD)</Text>
-                <Text style={styles.catalogDesc}>Exporte seu histórico em JSON ou limpe o cache local.</Text>
+                <Text style={styles.catalogDesc}>Exporte seu histórico em arquivo ou limpe o cache local.</Text>
                 <TouchableOpacity style={styles.catalogAddButton} onPress={handleExportDataLGPD}>
                   <Ionicons name="download-outline" size={15} color={PALETTE.cream} />
                   <Text style={styles.catalogAddButtonText}>Exportar meus dados</Text>
@@ -2114,7 +2339,7 @@ export default function App() {
                   }}
                 >
                   <Ionicons name="refresh-outline" size={15} color={PALETTE.cream} />
-                  <Text style={styles.catalogAddButtonText}>Limpar cache local</Text>
+                  <Text style={styles.catalogAddButtonText}>Atualizar dados locais</Text>
                 </TouchableOpacity>
               </View>
 
@@ -2175,7 +2400,7 @@ export default function App() {
               <Text style={[styles.catalogDesc, { marginTop: 6, lineHeight: 20 }]}>
                 O DailyTrack coleta apenas nome, e-mail, foto de perfil opcional e seus registros musicais diários para
                 manter seu diário, estatísticas e sequência (streak). Seus dados não são vendidos a terceiros. Você
-                pode exportar uma cópia em JSON ou excluir sua conta e todos os registros a qualquer momento em
+                pode exportar uma cópia em arquivo ou excluir sua conta e todos os registros a qualquer momento em
                 Configurações.
               </Text>
               <Text style={[styles.catalogTitle, { marginTop: 18 }]}>Termos de Uso</Text>
@@ -2185,6 +2410,100 @@ export default function App() {
                 uso pessoal e respeitoso na aba Explorar.
               </Text>
             </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MODAL DE SEGUINDO / SEGUIDORES */}
+      <Modal visible={connectionsModal.visible} animationType="slide" transparent>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>{connectionsModal.title}</Text>
+              <TouchableOpacity
+                onPress={() => setConnectionsModal(prev => ({ ...prev, visible: false }))}
+                style={styles.modalCloseBtn}
+              >
+                <Ionicons name="close" size={20} color={PALETTE.textSecondary} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={styles.modalBody}>
+              {connectionsModal.loading ? (
+                <ActivityIndicator size="small" color={PALETTE.primary} style={{ marginVertical: 20 }} />
+              ) : connectionsModal.users.length === 0 ? (
+                <Text style={[styles.catalogDesc, { marginVertical: 16 }]}>
+                  Nenhum usuário nesta lista ainda.
+                </Text>
+              ) : (
+                connectionsModal.users.map(u => (
+                  <TouchableOpacity
+                    key={u.id}
+                    style={[styles.apiResultRow, { paddingVertical: 10 }]}
+                    onPress={() => {
+                      setConnectionsModal(prev => ({ ...prev, visible: false }));
+                      setCurrentTab('explore');
+                      handleOpenPublicUser(u);
+                    }}
+                  >
+                    <View style={[styles.profileAvatar, { width: 36, height: 36, borderRadius: 18, marginRight: 10 }]}>
+                      <Text style={[styles.profileAvatarInitial, { fontSize: 14 }]}>
+                        {u.nome ? u.nome.charAt(0).toUpperCase() : 'U'}
+                      </Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.apiResultSong}>{u.nome}</Text>
+                    </View>
+                    <Text style={styles.apiSelectBadge}>Ver mural</Text>
+                  </TouchableOpacity>
+                ))
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MODAL DE ONBOARDING CURTO */}
+      <Modal visible={onboardingVisible} animationType="fade" transparent>
+        <View style={styles.feedbackBackdrop}>
+          <View style={styles.feedbackCard}>
+            <View style={styles.feedbackIconWrap}>
+              <Ionicons
+                name={onboardingStep === 0 ? 'musical-notes-outline' : onboardingStep === 1 ? 'flame-outline' : 'calendar-outline'}
+                size={26}
+                color={PALETTE.primary}
+              />
+            </View>
+            <Text style={styles.feedbackTitle}>
+              {onboardingStep === 0
+                ? 'Bem-vindo ao DailyTrack'
+                : onboardingStep === 1
+                  ? '1 música por dia'
+                  : 'Construa seu mural'}
+            </Text>
+            <Text style={styles.feedbackMessage}>
+              {onboardingStep === 0
+                ? 'Cada dia tem uma trilha sonora. Registre a faixa que marcou o seu dia.'
+                : onboardingStep === 1
+                  ? 'Registre diariamente para manter sua sequência (streak) ativa e desbloquear conquistas.'
+                  : 'Acompanhe seu calendário de capas, estatísticas e compartilhe nos Stories.'}
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 10, width: '100%', marginTop: 18 }}>
+              {onboardingStep < 2 ? (
+                <TouchableOpacity
+                  style={[styles.buttonSubmit, { flex: 1 }]}
+                  onPress={() => setOnboardingStep(s => s + 1)}
+                >
+                  <Text style={styles.buttonSubmitText}>Próximo</Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  style={[styles.buttonSubmit, { flex: 1 }]}
+                  onPress={handleCloseOnboarding}
+                >
+                  <Text style={styles.buttonSubmitText}>Começar</Text>
+                </TouchableOpacity>
+              )}
+            </View>
           </View>
         </View>
       </Modal>
@@ -3260,8 +3579,8 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   achievementCardLocked: {
-    borderColor: PALETTE.borderSubtle,
-    opacity: 0.55,
+    borderColor: PALETTE.border,
+    opacity: 0.85,
   },
   achievementTitle: {
     color: PALETTE.cream,

@@ -339,6 +339,8 @@ export class DataService {
             data: recordData.data,
             humor: recordData.humor,
             comentario: recordData.comentario,
+            avaliacao: recordData.avaliacao ?? null,
+            tags: recordData.tags ?? null,
           })
           .select('*, musica:musics(*), usuario:users(*)')
           .single();
