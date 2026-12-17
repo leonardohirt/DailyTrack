@@ -31,6 +31,10 @@ export class AuthService {
     });
 
     if (error || !data.user) {
+      const msg = error?.message?.toLowerCase() || '';
+      if (msg.includes('invalid login credentials') || msg.includes('invalid_credentials')) {
+        throw new Error('E-mail ou senha incorretos. Verifique seus dados e tente novamente.');
+      }
       throw new Error(error?.message || 'E-mail ou senha incorretos.');
     }
 
@@ -81,6 +85,19 @@ export class AuthService {
     }
     await SafeSecureStorage.removeItem(SESSION_USER_KEY);
     await DataService.clearLocalData();
+  }
+
+  static async resetPassword(email: string): Promise<void> {
+    if (!EMAIL_REGEX.test(email.trim())) {
+      throw new Error('Informe um e-mail válido para recuperar a senha.');
+    }
+    if (!isSupabaseConfigured()) {
+      throw new Error('Serviço indisponível no momento.');
+    }
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
+    if (error) {
+      throw new Error(error.message || 'Não foi possível enviar o e-mail de recuperação.');
+    }
   }
 
   static async getActiveSessionUser(): Promise<User | null> {

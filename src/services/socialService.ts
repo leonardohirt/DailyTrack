@@ -8,28 +8,37 @@ export class SocialService {
   static async getFollowingIds(userId: string): Promise<string[]> {
     if (!userId) return [];
     const key = getFollowingKey(userId);
+    let localIds: string[] = [];
+    const raw = await SafeStorage.getItem(key);
+    if (raw) {
+      try {
+        localIds = JSON.parse(raw);
+      } catch {
+        localIds = [];
+      }
+    }
+
     if (isSupabaseConfigured()) {
       try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const effectiveId = sessionData?.session?.user?.id || userId;
         const { data, error } = await supabase
           .from('friends')
           .select('following_id')
-          .eq('follower_id', userId);
+          .eq('follower_id', effectiveId);
         if (data && !error) {
           const ids = data.map((r: any) => r.following_id);
-          await SafeStorage.setItem(key, JSON.stringify(ids));
-          return ids;
+          if (ids.length > 0 || localIds.length === 0) {
+            await SafeStorage.setItem(key, JSON.stringify(ids));
+            return ids;
+          }
+          return localIds;
         }
       } catch {
         // fallback local
       }
     }
-    const raw = await SafeStorage.getItem(key);
-    if (!raw) return [];
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return [];
-    }
+    return localIds;
   }
 
   static async toggleFollow(followerId: string, targetId: string): Promise<boolean> {
@@ -39,16 +48,18 @@ export class SocialService {
 
     if (isSupabaseConfigured() && followerId) {
       try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const effectiveId = sessionData?.session?.user?.id || followerId;
         if (isFollowing) {
           await supabase
             .from('friends')
             .delete()
-            .eq('follower_id', followerId)
+            .eq('follower_id', effectiveId)
             .eq('following_id', targetId);
         } else {
           await supabase
             .from('friends')
-            .insert({ follower_id: followerId, following_id: targetId });
+            .insert({ follower_id: effectiveId, following_id: targetId });
         }
       } catch {
         // fallback local

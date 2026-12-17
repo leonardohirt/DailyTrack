@@ -28,6 +28,7 @@ import { DataService } from './src/services/dataService';
 import { DailyRecord, Music, User } from './src/types';
 import { calculateStreak } from './src/utils/streak';
 import { getLocalDateString } from './src/utils/date';
+import { t, AppLanguage } from './src/utils/i18n';
 import {
   calculateMoodStats,
   calculateGenreStats,
@@ -71,7 +72,9 @@ const MOOD_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
 };
 
 export default function App() {
-  const [currentTab, setCurrentTab] = useState<'feed' | 'mural' | 'explore' | 'profile'>('feed');
+  const [currentTab, setCurrentTab] = useState<'feed' | 'mural' | 'foryou' | 'explore' | 'profile'>('feed');
+  const [forYouTracks, setForYouTracks] = useState<PublicMusicResult[]>([]);
+  const [loadingForYou, setLoadingForYou] = useState(false);
   const [profileSubTab, setProfileSubTab] = useState<'summary' | 'insights' | 'achievements'>('summary');
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [userSearchResults, setUserSearchResults] = useState<User[]>([]);
@@ -127,6 +130,8 @@ export default function App() {
   const [storyRecord, setStoryRecord] = useState<DailyRecord | null>(null);
   const [storyTemplate, setStoryTemplate] = useState<'cover' | 'streak' | 'week'>('cover');
   const storyCardRef = useRef<any>(null);
+  const [recapModalVisible, setRecapModalVisible] = useState(false);
+  const recapCardRef = useRef<any>(null);
 
   const showFeedback = (title: string, message: string, type: 'error' | 'success' | 'info' = 'info') => {
     setFeedbackModal({ visible: true, title, message, type });
@@ -155,6 +160,7 @@ export default function App() {
   const [profileName, setProfileName] = useState('');
   const [profileEmail, setProfileEmail] = useState('');
   const [isReminderOn, setIsReminderOn] = useState(false);
+  const [appLanguage, setAppLanguage] = useState<AppLanguage>('pt');
   const [isSpotifyConnected, setIsSpotifyConnected] = useState(false);
   const [reminderTime, setReminderTime] = useState('20:00');
   const [todayStr, setTodayStr] = useState(() => getLocalDateString());
@@ -181,6 +187,10 @@ export default function App() {
         NotificationService.isReminderEnabled(),
         SpotifyService.isConnected(),
       ]);
+      const savedLang = await SafeStorage.getItem('@dailytrack_language');
+      if (savedLang === 'en' || savedLang === 'pt') {
+        setAppLanguage(savedLang);
+      }
       setIsSpotifyConnected(spConn);
       if (u?.id) {
         const [fIds, flwIds, seenOnboarding] = await Promise.all([
@@ -648,6 +658,26 @@ export default function App() {
     }
   };
 
+  const loadForYouRecommendations = async () => {
+    if (records.length === 0) {
+      setForYouTracks([]);
+      return;
+    }
+    setLoadingForYou(true);
+    try {
+      const highRated = records.filter(r => (r.avaliacao || 0) >= 4 && r.musica?.artista);
+      const source = highRated.length > 0 ? highRated : records;
+      const seed = source[0]?.musica?.artista || topArtist || genreStats[0]?.genero || 'Música';
+      const results = await searchPublicMusics(seed);
+      const registeredTitles = new Set(records.map(r => r.musica?.titulo?.toLowerCase()));
+      setForYouTracks(results.filter(t => !registeredTitles.has(t.titulo.toLowerCase())));
+    } catch {
+      setForYouTracks([]);
+    } finally {
+      setLoadingForYou(false);
+    }
+  };
+
   const handleOpenStreaming = async (titulo?: string, artista?: string) => {
     if (!titulo) return;
     const query = encodeURIComponent(`${titulo} ${artista || ''}`.trim());
@@ -757,8 +787,8 @@ export default function App() {
             <Text style={styles.authBrandTitle}>DailyTrack</Text>
             <Text style={styles.authBrandSubtitle}>
               {authMode === 'login'
-                ? 'Seu diário musical diário. Entre para continuar.'
-                : 'Crie sua conta e registre uma música por dia.'}
+                ? t(appLanguage, 'loginSubtitle')
+                : t(appLanguage, 'signupSubtitle')}
             </Text>
           </View>
 
@@ -822,9 +852,31 @@ export default function App() {
               disabled={authLoading}
             >
               <Text style={styles.buttonSubmitText}>
-                {authLoading ? 'Aguarde...' : authMode === 'login' ? 'Entrar no Diário' : 'Criar conta e entrar'}
+                {authLoading ? '...' : authMode === 'login' ? t(appLanguage, 'enterDiary') : t(appLanguage, 'createAndEnter')}
               </Text>
             </TouchableOpacity>
+
+            {authMode === 'login' && (
+              <TouchableOpacity
+                style={{ marginTop: 14, alignItems: 'center' }}
+                onPress={async () => {
+                  try {
+                    await AuthService.resetPassword(authEmail);
+                    showFeedback(
+                      'E-mail enviado',
+                      'Se existir uma conta com esse e-mail, você receberá um link para redefinir sua senha.',
+                      'success'
+                    );
+                  } catch (e: any) {
+                    showFeedback('Recuperar senha', e.message || 'Informe seu e-mail acima.', 'info');
+                  }
+                }}
+              >
+                <Text style={{ color: PALETTE.textSecondary, fontSize: 12 }}>
+                  Esqueci minha senha
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
         </KeyboardAvoidingView>
       </SafeAreaView>
@@ -873,6 +925,18 @@ export default function App() {
               </TouchableOpacity>
             ) : null}
           </View>
+
+          {streak.currentStreak === 0 && streak.totalDays > 0 && !hasRegisteredToday && (
+            <TouchableOpacity
+              style={[styles.catalogSection, { marginHorizontal: 18, marginBottom: 12, padding: 12 }]}
+              onPress={handleOpenNewRecord}
+            >
+              <Text style={[styles.catalogTitle, { fontSize: 14 }]}>Recomece sua sequência hoje</Text>
+              <Text style={styles.catalogDesc}>
+                Seus {streak.totalDays} registros e seu recorde de {streak.bestStreak}d continuam salvos. Que tal escolher a música de hoje?
+              </Text>
+            </TouchableOpacity>
+          )}
 
           {onThisDayMemory && (
             <TouchableOpacity
@@ -1146,6 +1210,80 @@ export default function App() {
               </TouchableOpacity>
             )}
           />
+          )}
+        </View>
+      )}
+
+      {/* ABA PARA VOCÊ */}
+      {currentTab === 'foryou' && (
+        <View style={styles.tabContent}>
+          <View style={styles.subHeader}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.subHeaderTitle}>Para você</Text>
+                <Text style={styles.subHeaderDesc}>
+                  Sugestões baseadas no que você registra e avalia.
+                </Text>
+              </View>
+              <TouchableOpacity style={styles.profileEditButton} onPress={loadForYouRecommendations}>
+                <Ionicons name="refresh" size={15} color={PALETTE.cream} />
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {loadingForYou ? (
+            <ActivityIndicator size="large" color={PALETTE.primary} style={{ marginTop: 40 }} />
+          ) : (
+            <FlatList
+              data={forYouTracks}
+              keyExtractor={(item, idx) => `${item.titulo}_${idx}`}
+              contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 90 }}
+              ListEmptyComponent={
+                <View style={styles.emptyFeed}>
+                  <Ionicons name="sparkles-outline" size={32} color={PALETTE.textMuted} />
+                  <Text style={styles.emptyTitle}>
+                    {records.length === 0 ? 'Registre sua primeira música' : 'Nenhuma sugestão no momento'}
+                  </Text>
+                  <Text style={styles.emptyDesc}>
+                    {records.length === 0
+                      ? 'Assim que você registrar e avaliar faixas, mostraremos recomendações alinhadas ao seu gosto.'
+                      : 'Toque no botão de atualizar acima para buscar novas faixas.'}
+                  </Text>
+                </View>
+              }
+              renderItem={({ item }) => (
+                <View style={[styles.apiResultRow, { paddingVertical: 10 }]}>
+                  {item.preview_url && (
+                    <TouchableOpacity
+                      style={styles.previewPlayBtn}
+                      onPress={() => handleTogglePreview(item.preview_url)}
+                    >
+                      <Ionicons
+                        name={playingPreviewUrl === item.preview_url ? 'stop' : 'play'}
+                        size={14}
+                        color={PALETTE.cream}
+                      />
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity
+                    style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
+                    onPress={() => {
+                      stopAudioPreview();
+                      handleSelectApiMusic(item);
+                    }}
+                  >
+                    <Image source={{ uri: item.capa_url }} style={styles.apiResultThumb} />
+                    <View style={{ flex: 1, paddingRight: 8 }}>
+                      <Text style={styles.apiResultSong} numberOfLines={1}>{item.titulo}</Text>
+                      <Text style={styles.apiResultMeta} numberOfLines={1}>
+                        {item.artista} • {item.genero}
+                      </Text>
+                    </View>
+                    <Text style={styles.apiSelectBadge}>Registrar</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            />
           )}
         </View>
       )}
@@ -1453,11 +1591,7 @@ export default function App() {
 
               <TouchableOpacity
                 style={styles.catalogAddButton}
-                onPress={() =>
-                  Share.share({
-                    message: `Minha Retrospectiva DailyTrack:\n• ${streak.totalDays} músicas registradas\n• Maior sequência: ${streak.bestStreak}d\n• Este mês: ${monthlyComparison.currentMonthCount} registros${topArtist ? `\n• Top artista: ${topArtist}` : ''}`,
-                  }).catch(() => {})
-                }
+                onPress={() => setRecapModalVisible(true)}
               >
                 <Ionicons name="share-social-outline" size={15} color={PALETTE.cream} />
                 <Text style={styles.catalogAddButtonText}>Compartilhar retrospectiva</Text>
@@ -1597,7 +1731,7 @@ export default function App() {
         >
           <Ionicons name={hasRegisteredToday ? 'create-outline' : 'add'} size={18} color="#ffffff" />
           <Text style={styles.floatingActionText}>
-            {hasRegisteredToday ? 'Editar música de hoje' : 'Registrar hoje'}
+            {hasRegisteredToday ? t(appLanguage, 'editToday') : t(appLanguage, 'registerToday')}
           </Text>
         </TouchableOpacity>
       )}
@@ -1611,7 +1745,7 @@ export default function App() {
             color={currentTab === 'feed' ? PALETTE.cream : PALETTE.textMuted}
           />
           <Text style={[styles.tabBarLabel, currentTab === 'feed' && styles.tabBarLabelActive]}>
-            Diário
+            {appLanguage === 'en' ? 'Diary' : 'Diário'}
           </Text>
         </TouchableOpacity>
 
@@ -1626,6 +1760,25 @@ export default function App() {
           </Text>
         </TouchableOpacity>
 
+        <TouchableOpacity
+          style={styles.tabBarItem}
+          onPress={() => {
+            setCurrentTab('foryou');
+            if (forYouTracks.length === 0 && records.length > 0) {
+              loadForYouRecommendations();
+            }
+          }}
+        >
+          <Ionicons
+            name={currentTab === 'foryou' ? 'sparkles' : 'sparkles-outline'}
+            size={19}
+            color={currentTab === 'foryou' ? PALETTE.cream : PALETTE.textMuted}
+          />
+          <Text style={[styles.tabBarLabel, currentTab === 'foryou' && styles.tabBarLabelActive]}>
+            {appLanguage === 'en' ? 'For you' : 'Para você'}
+          </Text>
+        </TouchableOpacity>
+
         <TouchableOpacity style={styles.tabBarItem} onPress={() => setCurrentTab('explore')}>
           <Ionicons
             name={currentTab === 'explore' ? 'compass' : 'compass-outline'}
@@ -1633,7 +1786,7 @@ export default function App() {
             color={currentTab === 'explore' ? PALETTE.cream : PALETTE.textMuted}
           />
           <Text style={[styles.tabBarLabel, currentTab === 'explore' && styles.tabBarLabelActive]}>
-            Explorar
+            {appLanguage === 'en' ? 'Explore' : 'Explorar'}
           </Text>
         </TouchableOpacity>
 
@@ -1644,7 +1797,7 @@ export default function App() {
             color={currentTab === 'profile' ? PALETTE.cream : PALETTE.textMuted}
           />
           <Text style={[styles.tabBarLabel, currentTab === 'profile' && styles.tabBarLabelActive]}>
-            Perfil
+            {appLanguage === 'en' ? 'Profile' : 'Perfil'}
           </Text>
         </TouchableOpacity>
       </View>
@@ -1678,32 +1831,37 @@ export default function App() {
               <View style={styles.fieldLabelRow}>
                 <Text style={styles.fieldLabel}>Faixa Escolhida</Text>
                 <TouchableOpacity onPress={() => setMusicModalVisible(true)}>
-                  <Text style={styles.fieldLink}>+ Buscar outra online</Text>
+                  <Text style={styles.fieldLink}>Trocar música</Text>
                 </TouchableOpacity>
               </View>
 
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.pickerTrackScroll}>
-                {musics.map(m => {
-                  const isSelected = m.id === selectedMusicId;
+              {(() => {
+                const selectedTrack = musics.find(m => m.id === selectedMusicId);
+                if (!selectedTrack) {
                   return (
                     <TouchableOpacity
-                      key={m.id}
-                      style={[styles.pickerTrackItem, isSelected && styles.pickerTrackItemSelected]}
-                      onPress={() => setSelectedMusicId(m.id)}
+                      style={[styles.pickerTrackItem, { width: '100%', marginBottom: 16 }]}
+                      onPress={() => setMusicModalVisible(true)}
                     >
-                      <Image source={{ uri: m.capa_url }} style={styles.pickerTrackThumb} />
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.pickerTrackTitle, isSelected && { color: PALETTE.cream }]} numberOfLines={1}>
-                          {m.titulo}
-                        </Text>
-                        <Text style={styles.pickerTrackArtist} numberOfLines={1}>
-                          {m.artista}
-                        </Text>
-                      </View>
+                      <Ionicons name="musical-notes-outline" size={20} color={PALETTE.primary} />
+                      <Text style={styles.pickerTrackTitle}>Toque para escolher uma música</Text>
                     </TouchableOpacity>
                   );
-                })}
-              </ScrollView>
+                }
+                return (
+                  <View style={[styles.pickerTrackItem, styles.pickerTrackItemSelected, { width: '100%', marginBottom: 16 }]}>
+                    <Image source={{ uri: selectedTrack.capa_url }} style={styles.pickerTrackThumb} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.pickerTrackTitle, { color: PALETTE.cream }]} numberOfLines={1}>
+                        {selectedTrack.titulo}
+                      </Text>
+                      <Text style={styles.pickerTrackArtist} numberOfLines={1}>
+                        {selectedTrack.artista}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              })()}
 
               <Text style={styles.fieldLabel}>Humor da Escuta</Text>
               <View style={styles.moodSelectorGrid}>
@@ -1994,6 +2152,94 @@ export default function App() {
         </KeyboardAvoidingView>
       </Modal>
 
+      {/* MODAL DE RETROSPECTIVA VISUAL (PNG) */}
+      <Modal visible={recapModalVisible} animationType="fade" transparent>
+        <View style={styles.feedbackBackdrop}>
+          <View style={{ width: '100%', maxWidth: 340, alignItems: 'center' }}>
+            <View ref={recapCardRef} collapsable={false} style={styles.storyCard}>
+              <View style={styles.storyTopRow}>
+                <Text style={styles.storyBrand}>DailyTrack • Retrospectiva</Text>
+                <View style={styles.storyStreakBadge}>
+                  <Ionicons name="flame" size={12} color={PALETTE.primary} />
+                  <Text style={styles.storyStreakText}>{streak.bestStreak}d</Text>
+                </View>
+              </View>
+
+              <Text style={[styles.storyTitle, { marginBottom: 14 }]}>
+                {currentUser?.nome || 'Meu Diário Musical'}
+              </Text>
+
+              <View style={[styles.statsPanel, { marginBottom: 14 }]}>
+                <View style={styles.statMetric}>
+                  <Text style={styles.statNumber}>{streak.totalDays}</Text>
+                  <Text style={styles.statDescription}>Músicas</Text>
+                </View>
+                <View style={styles.statMetricDivider} />
+                <View style={styles.statMetric}>
+                  <Text style={[styles.statNumber, { color: PALETTE.primary }]}>{streak.bestStreak}d</Text>
+                  <Text style={styles.statDescription}>Recorde</Text>
+                </View>
+                <View style={styles.statMetricDivider} />
+                <View style={styles.statMetric}>
+                  <Text style={styles.statNumber}>{monthlyComparison.currentMonthCount}</Text>
+                  <Text style={styles.statDescription}>Este mês</Text>
+                </View>
+              </View>
+
+              {(topArtist || mostActiveDay) && (
+                <View style={{ gap: 6, marginBottom: 12 }}>
+                  {topArtist && (
+                    <Text style={styles.storyArtist}>Top artista: {topArtist}</Text>
+                  )}
+                  {mostActiveDay && (
+                    <Text style={styles.storyArtist}>Dia mais ativo: {mostActiveDay}</Text>
+                  )}
+                </View>
+              )}
+
+              <Text style={{ color: PALETTE.textMuted, fontSize: 10, textAlign: 'right', marginTop: 8 }}>
+                @dailytrackbrasil
+              </Text>
+            </View>
+
+            <View style={{ flexDirection: 'row', gap: 10, width: '100%', marginTop: 14 }}>
+              <TouchableOpacity
+                style={[styles.buttonSubmit, { flex: 1, backgroundColor: PALETTE.surfaceElevated }]}
+                onPress={() => setRecapModalVisible(false)}
+              >
+                <Text style={[styles.buttonSubmitText, { color: PALETTE.cream }]}>Fechar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.buttonSubmit, { flex: 1.5, flexDirection: 'row', justifyContent: 'center', gap: 6 }]}
+                onPress={async () => {
+                  if (Platform.OS === 'web') {
+                    await Share.share({
+                      message: `Minha Retrospectiva DailyTrack: ${streak.totalDays} músicas • Recorde ${streak.bestStreak}d`,
+                    }).catch(() => {});
+                    return;
+                  }
+                  try {
+                    if (!recapCardRef.current) return;
+                    const uri = await captureRef(recapCardRef, { format: 'png', quality: 1 });
+                    if (await Sharing.isAvailableAsync()) {
+                      await Sharing.shareAsync(uri, {
+                        mimeType: 'image/png',
+                        dialogTitle: 'Compartilhar Retrospectiva',
+                      });
+                    }
+                  } catch {
+                    showFeedback('Erro', 'Não foi possível gerar a imagem da retrospectiva.');
+                  }
+                }}
+              >
+                <Ionicons name="share-outline" size={16} color="#fff" />
+                <Text style={styles.buttonSubmitText}>Compartilhar imagem</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {/* MODAL DE CARD PARA INSTAGRAM STORIES */}
       <Modal visible={Boolean(storyRecord)} animationType="fade" transparent>
         <View style={styles.feedbackBackdrop}>
@@ -2206,7 +2452,7 @@ export default function App() {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalSheet}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Configurações</Text>
+              <Text style={styles.modalTitle}>{t(appLanguage, 'settings')}</Text>
               <TouchableOpacity onPress={() => setSettingsModalVisible(false)} style={styles.modalCloseBtn}>
                 <Ionicons name="close" size={20} color={PALETTE.textSecondary} />
               </TouchableOpacity>
@@ -2316,10 +2562,38 @@ export default function App() {
                 )}
               </View>
 
-              {/* 4. APARÊNCIA */}
+              {/* 4. APARÊNCIA E IDIOMA */}
               <View style={styles.catalogSection}>
-                <Text style={styles.catalogTitle}>Aparência</Text>
+                <Text style={styles.catalogTitle}>{t(appLanguage, 'appearanceAndLang')}</Text>
                 <Text style={styles.catalogDesc}>Tema atual: Dark Velvet & Coral</Text>
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                  {[
+                    { code: 'pt' as const, label: 'Português' },
+                    { code: 'en' as const, label: 'English' },
+                  ].map(lang => (
+                    <TouchableOpacity
+                      key={lang.code}
+                      style={[
+                        styles.genreChip,
+                        appLanguage === lang.code && styles.genreChipSelected,
+                        { flex: 1, alignItems: 'center' },
+                      ]}
+                      onPress={async () => {
+                        setAppLanguage(lang.code);
+                        await SafeStorage.setItem('@dailytrack_language', lang.code);
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.genreChipText,
+                          appLanguage === lang.code && styles.genreChipTextSelected,
+                        ]}
+                      >
+                        {lang.label}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
               </View>
 
               {/* 4. DADOS */}
