@@ -17,6 +17,7 @@ import {
   Share,
   ActivityIndicator,
   Linking,
+  Animated,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { createAudioPlayer, AudioPlayer } from 'expo-audio';
@@ -44,6 +45,7 @@ import { SpotifyService } from './src/services/spotifyService';
 import { NotificationService } from './src/services/notificationService';
 import { AuthService } from './src/services/authService';
 import { SocialService } from './src/services/socialService';
+import { FreezeService } from './src/services/freezeService';
 import { SafeStorage } from './src/services/storage';
 
 const PALETTE = {
@@ -103,6 +105,8 @@ export default function App() {
   const [legalModalVisible, setLegalModalVisible] = useState(false);
   const [followingIds, setFollowingIds] = useState<string[]>([]);
   const [followersIds, setFollowersIds] = useState<string[]>([]);
+  const [frozenDates, setFrozenDates] = useState<string[]>([]);
+  const [canUseFreeze, setCanUseFreeze] = useState(false);
   const [connectionsModal, setConnectionsModal] = useState<{
     visible: boolean;
     title: string;
@@ -119,6 +123,8 @@ export default function App() {
   const [authPassword, setAuthPassword] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [resetPasswordModalVisible, setResetPasswordModalVisible] = useState(false);
+  const [newPasswordInput, setNewPasswordInput] = useState('');
   const [feedbackModal, setFeedbackModal] = useState<{
     visible: boolean;
     title: string;
@@ -132,6 +138,8 @@ export default function App() {
   const storyCardRef = useRef<any>(null);
   const [recapModalVisible, setRecapModalVisible] = useState(false);
   const recapCardRef = useRef<any>(null);
+  const streakScale = useRef(new Animated.Value(1)).current;
+  const fabScale = useRef(new Animated.Value(1)).current;
 
   const showFeedback = (title: string, message: string, type: 'error' | 'success' | 'info' = 'info') => {
     setFeedbackModal({ visible: true, title, message, type });
@@ -193,13 +201,17 @@ export default function App() {
       }
       setIsSpotifyConnected(spConn);
       if (u?.id) {
-        const [fIds, flwIds, seenOnboarding] = await Promise.all([
+        const [fIds, flwIds, seenOnboarding, fDates, freezeAvail] = await Promise.all([
           SocialService.getFollowingIds(u.id),
           SocialService.getFollowersIds(u.id),
           SafeStorage.getItem(`@dailytrack_onboarding_seen_${u.id}`),
+          FreezeService.getFrozenDates(u.id),
+          FreezeService.canUseFreezeThisMonth(u.id),
         ]);
         setFollowingIds(fIds);
         setFollowersIds(flwIds);
+        setFrozenDates(fDates);
+        setCanUseFreeze(freezeAvail);
         if (!seenOnboarding) {
           setOnboardingStep(0);
           setOnboardingVisible(true);
@@ -223,6 +235,15 @@ export default function App() {
 
   useEffect(() => {
     loadData();
+    const checkRecovery = async (url?: string | null) => {
+      if (!url) return;
+      const ok = await AuthService.handleRecoveryUrl(url);
+      if (ok) {
+        setResetPasswordModalVisible(true);
+      }
+    };
+    Linking.getInitialURL().then(checkRecovery).catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => checkRecovery(url));
     const timer = setInterval(() => {
       const currentDay = getLocalDateString();
       setTodayStr(prev => {
@@ -233,10 +254,13 @@ export default function App() {
         return prev;
       });
     }, 60000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
   }, []);
 
-  const streak = calculateStreak(records);
+  const streak = calculateStreak(records, new Date(), frozenDates);
   const moodStats = calculateMoodStats(records).slice(0, 3);
   const genreStats = calculateGenreStats(records).slice(0, 3);
   const { topArtist, mostActiveDay } = getTopArtistAndActiveDay(records);
@@ -360,6 +384,15 @@ export default function App() {
   };
 
   const hasRegisteredToday = records.some(r => r.data === todayStr);
+
+  useEffect(() => {
+    if (hasRegisteredToday) {
+      Animated.sequence([
+        Animated.timing(streakScale, { toValue: 1.1, duration: 160, useNativeDriver: true }),
+        Animated.spring(streakScale, { toValue: 1, friction: 4, useNativeDriver: true }),
+      ]).start();
+    }
+  }, [hasRegisteredToday]);
 
   const availableGenres = Array.from(
     new Set(
@@ -508,9 +541,19 @@ export default function App() {
       if (Platform.OS !== 'web') {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
+      await NotificationService.skipTodayReminderIfLogged();
       setRecordModalVisible(false);
       await loadData();
-      showFeedback('Música do Dia Registrada!', 'Sua entrada foi salva com sucesso no Diário e no Mural Visual.');
+      const prevUnlocked = new Set(achievements.filter(a => a.unlocked).map(a => a.id));
+      const nextStreak = calculateStreak(records, new Date(), frozenDates);
+      const nextUnlocked = calculateAchievements(records, nextStreak).find(
+        a => a.unlocked && !prevUnlocked.has(a.id)
+      );
+      if (nextUnlocked) {
+        showFeedback('Nova Conquista Desbloqueada!', `${nextUnlocked.title}: ${nextUnlocked.description}`, 'success');
+      } else {
+        showFeedback('Música do Dia Registrada!', 'Sua entrada foi salva com sucesso no Diário e no Mural Visual.');
+      }
     } catch (e: any) {
       showFeedback('Erro ao Salvar', e.message || 'Não foi possível salvar o registro.');
     }
@@ -927,15 +970,36 @@ export default function App() {
           </View>
 
           {streak.currentStreak === 0 && streak.totalDays > 0 && !hasRegisteredToday && (
-            <TouchableOpacity
-              style={[styles.catalogSection, { marginHorizontal: 18, marginBottom: 12, padding: 12 }]}
-              onPress={handleOpenNewRecord}
-            >
-              <Text style={[styles.catalogTitle, { fontSize: 14 }]}>Recomece sua sequência hoje</Text>
-              <Text style={styles.catalogDesc}>
-                Seus {streak.totalDays} registros e seu recorde de {streak.bestStreak}d continuam salvos. Que tal escolher a música de hoje?
-              </Text>
-            </TouchableOpacity>
+            <View style={[styles.catalogSection, { marginHorizontal: 18, marginBottom: 12, padding: 12 }]}>
+              <TouchableOpacity onPress={handleOpenNewRecord}>
+                <Text style={[styles.catalogTitle, { fontSize: 14 }]}>
+                  {t(appLanguage, 'restartStreakTitle')}
+                </Text>
+                <Text style={styles.catalogDesc}>
+                  Seus {streak.totalDays} registros e seu recorde de {streak.bestStreak}d continuam salvos. Que tal escolher a música de hoje?
+                </Text>
+              </TouchableOpacity>
+              {canUseFreeze && currentUser?.id && (
+                <TouchableOpacity
+                  style={[styles.catalogAddButton, { marginTop: 10, borderColor: PALETTE.primary }]}
+                  onPress={async () => {
+                    try {
+                      const updated = await FreezeService.useFreezeForYesterday(currentUser.id);
+                      setFrozenDates(updated);
+                      setCanUseFreeze(false);
+                      showFeedback('Streak Freeze ativado', 'O dia de ontem foi protegido! Registre hoje para continuar sua sequência.', 'success');
+                    } catch (e: any) {
+                      showFeedback('Streak Freeze', e.message || 'Indisponível este mês.');
+                    }
+                  }}
+                >
+                  <Ionicons name="snow-outline" size={14} color={PALETTE.primary} />
+                  <Text style={[styles.catalogAddButtonText, { color: PALETTE.primary }]}>
+                    Usar Streak Freeze (1/mês)
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
           )}
 
           {onThisDayMemory && (
@@ -1099,7 +1163,7 @@ export default function App() {
           <View style={styles.subHeader}>
             <View style={styles.muralHeaderRow}>
               <View>
-                <Text style={styles.subHeaderTitle}>Mural Visual</Text>
+                <Text style={styles.subHeaderTitle}>{t(appLanguage, 'visualMural')}</Text>
                 <Text style={styles.subHeaderDesc}>
                   {records.length} {records.length === 1 ? 'capa diária registrada' : 'capas diárias registradas'}
                 </Text>
@@ -1279,7 +1343,20 @@ export default function App() {
                         {item.artista} • {item.genero}
                       </Text>
                     </View>
-                    <Text style={styles.apiSelectBadge}>Registrar</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={{ paddingHorizontal: 6, paddingVertical: 4 }}
+                    onPress={() => handleOpenStreaming(item.titulo, item.artista)}
+                  >
+                    <Ionicons name="open-outline" size={16} color={PALETTE.textSecondary} />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => {
+                      stopAudioPreview();
+                      handleSelectApiMusic(item);
+                    }}
+                  >
+                    <Text style={styles.apiSelectBadge}>{t(appLanguage, 'register')}</Text>
                   </TouchableOpacity>
                 </View>
               )}
@@ -1378,7 +1455,7 @@ export default function App() {
           ) : (
             <View style={{ flex: 1, paddingHorizontal: 18 }}>
               <View style={[styles.subHeader, { paddingHorizontal: 0 }]}>
-                <Text style={styles.subHeaderTitle}>Explorar</Text>
+                <Text style={styles.subHeaderTitle}>{t(appLanguage, 'exploreTitle')}</Text>
                 <Text style={styles.subHeaderDesc}>Busque outros usuários para ver o mural musical deles.</Text>
               </View>
 
@@ -1594,7 +1671,7 @@ export default function App() {
                 onPress={() => setRecapModalVisible(true)}
               >
                 <Ionicons name="share-social-outline" size={15} color={PALETTE.cream} />
-                <Text style={styles.catalogAddButtonText}>Compartilhar retrospectiva</Text>
+                <Text style={styles.catalogAddButtonText}>{t(appLanguage, 'shareRecap')}</Text>
               </TouchableOpacity>
             </View>
           ) : profileSubTab === 'summary' ? (
@@ -1616,7 +1693,7 @@ export default function App() {
                 </View>
               ) : (
                 <View style={styles.insightsSection}>
-                  <Text style={styles.catalogTitle}>Resumo Musical</Text>
+                  <Text style={styles.catalogTitle}>{t(appLanguage, 'musicalSummary')}</Text>
                   {records.length < 3 ? (
                     <Text style={[styles.catalogDesc, { marginTop: 6 }]}>
                       Dados insuficientes — registre pelo menos 3 dias para visualizar sua distribuição de humores e gêneros.
@@ -1627,13 +1704,13 @@ export default function App() {
                 <View style={{ flexDirection: 'row', gap: 12, marginTop: 8, marginBottom: 6 }}>
                   {topArtist && (
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.insightSubTitle}>Top artista</Text>
+                      <Text style={styles.insightSubTitle}>{t(appLanguage, 'topArtist')}</Text>
                       <Text style={styles.apiResultSong} numberOfLines={1}>{topArtist}</Text>
                     </View>
                   )}
                   {mostActiveDay && (
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.insightSubTitle}>Dia mais ativo</Text>
+                      <Text style={styles.insightSubTitle}>{t(appLanguage, 'mostActiveDay')}</Text>
                       <Text style={styles.apiResultSong}>{mostActiveDay}</Text>
                     </View>
                   )}
@@ -1641,7 +1718,7 @@ export default function App() {
               )}
               {moodStats.length > 0 && (
                 <View style={styles.insightBlock}>
-                  <Text style={styles.insightSubTitle}>Humores mais frequentes</Text>
+                  <Text style={styles.insightSubTitle}>{t(appLanguage, 'frequentMoods')}</Text>
                   {moodStats.map(m => (
                     <View key={m.humor} style={styles.insightRow}>
                       <Text style={styles.insightLabel}>{m.humor}</Text>
@@ -1724,16 +1801,24 @@ export default function App() {
 
       {/* BOTÃO FIXO DE NOVO REGISTRO */}
       {currentTab === 'feed' && (
-        <TouchableOpacity
-          style={styles.floatingAction}
-          onPress={handleOpenNewRecord}
-          activeOpacity={0.85}
-        >
-          <Ionicons name={hasRegisteredToday ? 'create-outline' : 'add'} size={18} color="#ffffff" />
-          <Text style={styles.floatingActionText}>
-            {hasRegisteredToday ? t(appLanguage, 'editToday') : t(appLanguage, 'registerToday')}
-          </Text>
-        </TouchableOpacity>
+        <Animated.View style={{ transform: [{ scale: fabScale }] }}>
+          <TouchableOpacity
+            style={styles.floatingAction}
+            onPress={handleOpenNewRecord}
+            onPressIn={() =>
+              Animated.timing(fabScale, { toValue: 0.96, duration: 90, useNativeDriver: true }).start()
+            }
+            onPressOut={() =>
+              Animated.spring(fabScale, { toValue: 1, friction: 5, useNativeDriver: true }).start()
+            }
+            activeOpacity={0.85}
+          >
+            <Ionicons name={hasRegisteredToday ? 'create-outline' : 'add'} size={18} color="#ffffff" />
+            <Text style={styles.floatingActionText}>
+              {hasRegisteredToday ? t(appLanguage, 'editToday') : t(appLanguage, 'registerToday')}
+            </Text>
+          </TouchableOpacity>
+        </Animated.View>
       )}
 
       {/* NAVEGAÇÃO INFERIOR */}
@@ -1925,7 +2010,7 @@ export default function App() {
 
               <TouchableOpacity style={styles.buttonSubmit} onPress={handleSaveRecord}>
                 <Text style={styles.buttonSubmitText}>
-                  {editingRecord ? 'Atualizar entrada' : 'Salvar no diário'}
+                  {editingRecord ? t(appLanguage, 'updateEntry') : t(appLanguage, 'saveEntry')}
                 </Text>
               </TouchableOpacity>
             </ScrollView>
@@ -2598,11 +2683,11 @@ export default function App() {
 
               {/* 4. DADOS */}
               <View style={[styles.catalogSection, { marginTop: 14 }]}>
-                <Text style={styles.catalogTitle}>Dados e Privacidade (LGPD)</Text>
+                <Text style={styles.catalogTitle}>{t(appLanguage, 'dataPrivacy')}</Text>
                 <Text style={styles.catalogDesc}>Exporte seu histórico em arquivo ou limpe o cache local.</Text>
                 <TouchableOpacity style={styles.catalogAddButton} onPress={handleExportDataLGPD}>
                   <Ionicons name="download-outline" size={15} color={PALETTE.cream} />
-                  <Text style={styles.catalogAddButtonText}>Exportar meus dados</Text>
+                  <Text style={styles.catalogAddButtonText}>{t(appLanguage, 'exportData')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.catalogAddButton, { marginTop: 8 }]}
@@ -2613,13 +2698,13 @@ export default function App() {
                   }}
                 >
                   <Ionicons name="refresh-outline" size={15} color={PALETTE.cream} />
-                  <Text style={styles.catalogAddButtonText}>Atualizar dados locais</Text>
+                  <Text style={styles.catalogAddButtonText}>{t(appLanguage, 'refreshLocal')}</Text>
                 </TouchableOpacity>
               </View>
 
               {/* 5. SOBRE */}
               <View style={[styles.catalogSection, { marginTop: 14 }]}>
-                <Text style={styles.catalogTitle}>Sobre o DailyTrack</Text>
+                <Text style={styles.catalogTitle}>{t(appLanguage, 'aboutApp')}</Text>
                 <Text style={styles.catalogDesc}>Versão 1.0.0 • Diário Musical</Text>
                 <TouchableOpacity
                   style={[styles.catalogAddButton, { marginTop: 8 }]}
@@ -2635,14 +2720,14 @@ export default function App() {
 
               {/* 6. ZONA DE PERIGO */}
               <View style={[styles.catalogSection, { marginTop: 28, marginBottom: 24, borderColor: PALETTE.primary }]}>
-                <Text style={[styles.catalogTitle, { color: PALETTE.primary }]}>Zona de perigo</Text>
+                <Text style={[styles.catalogTitle, { color: PALETTE.primary }]}>{t(appLanguage, 'dangerZone')}</Text>
                 <Text style={styles.catalogDesc}>Ações de sessão e remoção permanente.</Text>
                 <TouchableOpacity
                   style={[styles.catalogAddButton, { borderColor: PALETTE.primary }]}
                   onPress={handleSignOut}
                 >
                   <Ionicons name="log-out-outline" size={15} color={PALETTE.primary} />
-                  <Text style={[styles.catalogAddButtonText, { color: PALETTE.primary }]}>Sair da conta</Text>
+                  <Text style={[styles.catalogAddButtonText, { color: PALETTE.primary }]}>{t(appLanguage, 'signOut')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.catalogAddButton, { marginTop: 8, borderColor: PALETTE.primary }]}
@@ -2782,6 +2867,55 @@ export default function App() {
         </View>
       </Modal>
 
+      {/* MODAL DE REDEFINIR SENHA */}
+      <Modal visible={resetPasswordModalVisible} animationType="fade" transparent>
+        <View style={styles.feedbackBackdrop}>
+          <View style={styles.feedbackCard}>
+            <View style={styles.feedbackIconWrap}>
+              <Ionicons name="key-outline" size={24} color={PALETTE.primary} />
+            </View>
+            <Text style={styles.feedbackTitle}>Nova Senha</Text>
+            <Text style={styles.feedbackMessage}>
+              Digite sua nova senha (mínimo 8 caracteres) para concluir a recuperação.
+            </Text>
+            <TextInput
+              style={[styles.inputField, { width: '100%', marginTop: 14 }]}
+              value={newPasswordInput}
+              onChangeText={setNewPasswordInput}
+              placeholder="Mínimo 8 caracteres"
+              placeholderTextColor={PALETTE.textMuted}
+              secureTextEntry
+            />
+            <View style={{ flexDirection: 'row', gap: 10, width: '100%', marginTop: 16 }}>
+              <TouchableOpacity
+                style={[styles.buttonSubmit, { flex: 1, backgroundColor: PALETTE.surfaceElevated }]}
+                onPress={() => {
+                  setResetPasswordModalVisible(false);
+                  setNewPasswordInput('');
+                }}
+              >
+                <Text style={[styles.buttonSubmitText, { color: PALETTE.cream }]}>Cancelar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.buttonSubmit, { flex: 1 }]}
+                onPress={async () => {
+                  try {
+                    await AuthService.updatePassword(newPasswordInput);
+                    setResetPasswordModalVisible(false);
+                    setNewPasswordInput('');
+                    showFeedback('Senha atualizada', 'Sua senha foi redefinida com sucesso!', 'success');
+                  } catch (e: any) {
+                    showFeedback('Erro', e.message || 'Não foi possível atualizar a senha.');
+                  }
+                }}
+              >
+                <Text style={styles.buttonSubmitText}>Salvar</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {/* MODAL DE FEEDBACK ESTILIZADO */}
       <Modal visible={feedbackModal.visible} animationType="fade" transparent>
         <View style={styles.feedbackBackdrop}>
@@ -2795,7 +2929,7 @@ export default function App() {
               style={[styles.buttonSubmit, { width: '100%', marginTop: 16 }]}
               onPress={() => setFeedbackModal(prev => ({ ...prev, visible: false }))}
             >
-              <Text style={styles.buttonSubmitText}>Entendi</Text>
+              <Text style={styles.buttonSubmitText}>{t(appLanguage, 'understood')}</Text>
             </TouchableOpacity>
           </View>
         </View>

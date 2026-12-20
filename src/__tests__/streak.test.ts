@@ -55,4 +55,18 @@ describe('calculateStreak', () => {
     ];
     expect(calculateStreak(records)).toEqual({ currentStreak: 0, bestStreak: 4, totalDays: 4 });
   });
+
+  it('preserva streak quando o dia de ontem foi protegido com Streak Freeze', () => {
+    const records = [
+      makeRecord(formatUtcDate(0)),
+      makeRecord(formatUtcDate(-2)),
+      makeRecord(formatUtcDate(-3)),
+    ];
+    const frozen = [formatUtcDate(-1)];
+    expect(calculateStreak(records, new Date(), frozen)).toEqual({
+      currentStreak: 3,
+      bestStreak: 3,
+      totalDays: 3,
+    });
+  });
 });

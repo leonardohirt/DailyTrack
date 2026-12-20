@@ -94,9 +94,47 @@ export class AuthService {
     if (!isSupabaseConfigured()) {
       throw new Error('Serviço indisponível no momento.');
     }
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
+    const redirectTo =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'dailytrack://reset-password';
+
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo,
+    });
     if (error) {
       throw new Error(error.message || 'Não foi possível enviar o e-mail de recuperação.');
+    }
+  }
+
+  static async handleRecoveryUrl(url: string): Promise<boolean> {
+    if (!url || !isSupabaseConfigured()) return false;
+    const fragment = url.includes('#') ? url.split('#')[1] : url.split('?')[1];
+    if (!fragment) return false;
+    const params = new URLSearchParams(fragment);
+    const accessToken = params.get('access_token');
+    const refreshToken = params.get('refresh_token');
+    const type = params.get('type');
+    if ((type === 'recovery' || url.includes('reset-password')) && accessToken && refreshToken) {
+      const { error } = await supabase.auth.setSession({
+        access_token: accessToken,
+        refresh_token: refreshToken,
+      });
+      return !error;
+    }
+    return false;
+  }
+
+  static async updatePassword(newPassword: string): Promise<void> {
+    if (!newPassword || newPassword.length < 8) {
+      throw new Error('A nova senha deve ter pelo menos 8 caracteres.');
+    }
+    if (!isSupabaseConfigured()) {
+      throw new Error('Serviço indisponível no momento.');
+    }
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      throw new Error(error.message || 'Não foi possível atualizar a senha.');
     }
   }
 

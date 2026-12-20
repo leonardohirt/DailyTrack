@@ -18,7 +18,11 @@ const ONE_DAY_MS = 24 * 60 * 60 * 1000;
  * 4. Recorde pessoal (bestStreak): armazena o maior streak contínuo da história do usuário.
  * 5. Registros retroativos válidos contam para a continuidade da sequência no dia correspondente.
  */
-export function calculateStreak(records: DailyRecord[], now: Date = new Date()): StreakStats {
+export function calculateStreak(
+  records: DailyRecord[],
+  now: Date = new Date(),
+  frozenDates: string[] = []
+): StreakStats {
   if (!records || records.length === 0) {
     return { currentStreak: 0, bestStreak: 0, totalDays: 0 };
   }
@@ -27,6 +31,8 @@ export function calculateStreak(records: DailyRecord[], now: Date = new Date()):
   const uniqueDateTimestamps = Array.from(new Set(records.map(r => r.data)))
     .map(parseDateToUtcMs)
     .sort((a, b) => b - a); // Mais recente primeiro
+
+  const frozenSet = new Set(frozenDates.map(parseDateToUtcMs));
 
   if (uniqueDateTimestamps.length === 0) {
     return { currentStreak: 0, bestStreak: 0, totalDays: 0 };
@@ -37,9 +43,14 @@ export function calculateStreak(records: DailyRecord[], now: Date = new Date()):
 
   let currentStreak = 0;
   const mostRecentDate = uniqueDateTimestamps[0];
+  const canBridgeYesterday = frozenSet.has(yesterdayUtc);
 
-  // REGRA 1 & 5: Streak ativo somente se o registro mais recente foi hoje ou ontem
-  if (mostRecentDate === todayUtc || mostRecentDate === yesterdayUtc) {
+  // REGRA 1 & 5: Streak ativo se o registro mais recente foi hoje, ontem, ou ontem congelado
+  if (
+    mostRecentDate === todayUtc ||
+    mostRecentDate === yesterdayUtc ||
+    (canBridgeYesterday && mostRecentDate === yesterdayUtc - ONE_DAY_MS)
+  ) {
     currentStreak = 1;
     let expectedPreviousDay = mostRecentDate - ONE_DAY_MS;
 
@@ -47,6 +58,10 @@ export function calculateStreak(records: DailyRecord[], now: Date = new Date()):
       if (uniqueDateTimestamps[i] === expectedPreviousDay) {
         currentStreak++;
         expectedPreviousDay -= ONE_DAY_MS;
+      } else if (frozenSet.has(expectedPreviousDay) && uniqueDateTimestamps[i] === expectedPreviousDay - ONE_DAY_MS) {
+        // Freeze cobre 1 dia perdido sem somar dia extra
+        expectedPreviousDay -= ONE_DAY_MS * 2;
+        currentStreak++;
       } else {
         // Quebra na continuidade consecutiva
         break;

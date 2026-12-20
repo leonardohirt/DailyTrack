@@ -105,4 +105,18 @@ export class NotificationService {
 
     return nextState;
   }
+
+  static async skipTodayReminderIfLogged(): Promise<void> {
+    if (Platform.OS === 'web') return;
+    try {
+      const enabled = await this.isReminderEnabled();
+      if (!enabled) return;
+      await this.cancelDailyNativeNotification();
+      const timeStr = await this.getReminderTime();
+      const [h, m] = timeStr.split(':').map(n => parseInt(n, 10));
+      await this.scheduleDailyNativeNotification(h || 20, m || 0);
+    } catch {
+      // ignore
+    }
+  }
 }

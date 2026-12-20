@@ -104,4 +104,20 @@ export class SocialService {
     }
     return [];
   }
+
+  static async getFollowingFeed(followingIds: string[]): Promise<any[]> {
+    if (!isSupabaseConfigured() || !followingIds || followingIds.length === 0) return [];
+    try {
+      const { data, error } = await supabase
+        .from('records')
+        .select('*, musica:musics(*), usuario:users(id, nome, avatar_url)')
+        .in('usuario_id', followingIds)
+        .order('data', { ascending: false })
+        .limit(15);
+      if (data && !error) return data;
+    } catch {
+      // ignore
+    }
+    return [];
+  }
 }
