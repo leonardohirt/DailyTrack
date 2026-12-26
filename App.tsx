@@ -43,6 +43,7 @@ import { refreshStreakWidget } from './src/widgets/widgetTaskHandler';
 import { searchPublicMusics, PublicMusicResult } from './src/services/musicApi';
 import { SpotifyService } from './src/services/spotifyService';
 import { NotificationService } from './src/services/notificationService';
+import { AnimatedFeedCard, AnimatedBar } from './src/components/AnimatedUI';
 import { AuthService } from './src/services/authService';
 import { SocialService } from './src/services/socialService';
 import { FreezeService } from './src/services/freezeService';
@@ -101,6 +102,7 @@ export default function App() {
   const [recordModalVisible, setRecordModalVisible] = useState(false);
   const [editingRecord, setEditingRecord] = useState<DailyRecord | null>(null);
   const [musicModalVisible, setMusicModalVisible] = useState(false);
+  const [showManualMusicForm, setShowManualMusicForm] = useState(false);
   const [profileModalVisible, setProfileModalVisible] = useState(false);
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
   const [legalModalVisible, setLegalModalVisible] = useState(false);
@@ -141,9 +143,13 @@ export default function App() {
   const recapCardRef = useRef<any>(null);
   const streakScale = useRef(new Animated.Value(1)).current;
   const fabScale = useRef(new Animated.Value(1)).current;
+  const feedbackScale = useRef(new Animated.Value(0.92)).current;
+  const starScales = useRef([1, 2, 3, 4, 5].map(() => new Animated.Value(1))).current;
 
   const showFeedback = (title: string, message: string, type: 'error' | 'success' | 'info' = 'info') => {
+    feedbackScale.setValue(0.92);
     setFeedbackModal({ visible: true, title, message, type });
+    Animated.spring(feedbackScale, { toValue: 1, friction: 6, useNativeDriver: true }).start();
   };
 
   // Formulário de Registro Diário
@@ -229,9 +235,6 @@ export default function App() {
       setMusics(m);
       setRecords(r);
       setIsReminderOn(rem);
-      if (m.length > 0 && !selectedMusicId) {
-        setSelectedMusicId(m[0].id);
-      }
     } catch (error) {
       console.error('Erro ao carregar dados:', error);
     } finally {
@@ -243,6 +246,16 @@ export default function App() {
     loadData();
     const checkRecovery = async (url?: string | null) => {
       if (!url) return;
+      if (url.includes('error=') || url.includes('error_description=')) {
+        showFeedback(
+          appLanguage === 'en' ? 'Expired link' : 'Link expirado',
+          appLanguage === 'en'
+            ? 'This password reset link is invalid or expired. Please request a new one.'
+            : 'Este link de recuperação é inválido ou expirou. Solicite um novo e-mail.',
+          'error'
+        );
+        return;
+      }
       const ok = await AuthService.handleRecoveryUrl(url);
       if (ok) {
         setResetPasswordModalVisible(true);
@@ -484,20 +497,15 @@ export default function App() {
       return;
     }
 
-    if (musics.length === 0) {
-      // Se não há música cadastrada, abre direto a busca online
-      setMusicModalVisible(true);
-      return;
-    }
-
     setEditingRecord(null);
+    setSelectedMusicId('');
     setSelectedDate(todayStr);
     setSelectedMood('Reflexivo');
     setSelectedRating(0);
     setRecordTagsInput('');
     setComment('');
-    if (musics.length > 0) setSelectedMusicId(musics[0].id);
-    setRecordModalVisible(true);
+    setShowManualMusicForm(false);
+    setMusicModalVisible(true);
   };
 
   const handleOpenEditRecord = (rec: DailyRecord) => {
@@ -1771,7 +1779,7 @@ export default function App() {
                     <View key={m.humor} style={styles.insightRow}>
                       <Text style={styles.insightLabel}>{m.humor}</Text>
                       <View style={styles.insightBarBg}>
-                        <View style={[styles.insightBarFill, { width: `${m.percentage}%` }]} />
+                        <AnimatedBar percentage={m.percentage} color={PALETTE.primary} />
                       </View>
                       <Text style={styles.insightPct}>{m.percentage}%</Text>
                     </View>
@@ -1785,7 +1793,7 @@ export default function App() {
                     <View key={g.genero} style={styles.insightRow}>
                       <Text style={styles.insightLabel} numberOfLines={1}>{g.genero}</Text>
                       <View style={styles.insightBarBg}>
-                        <View style={[styles.insightBarFill, { width: `${g.percentage}%`, backgroundColor: PALETTE.cream }]} />
+                        <AnimatedBar percentage={g.percentage} color={PALETTE.cream} />
                       </View>
                       <Text style={styles.insightPct}>{g.percentage}%</Text>
                     </View>
@@ -2100,21 +2108,28 @@ export default function App() {
 
               <Text style={styles.fieldLabel}>Avaliação (Opcional)</Text>
               <View style={{ flexDirection: 'row', gap: 10, marginBottom: 14 }}>
-                {[1, 2, 3, 4, 5].map(star => (
-                  <TouchableOpacity
-                    key={star}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${star} ${appLanguage === 'en' ? 'stars' : 'estrelas'}`}
-                    hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
-                    onPress={() => setSelectedRating(prev => (prev === star ? 0 : star))}
-                    style={{ paddingVertical: 6, paddingHorizontal: 4 }}
-                  >
-                    <Ionicons
-                      name={star <= selectedRating ? 'star' : 'star-outline'}
-                      size={22}
-                      color={star <= selectedRating ? PALETTE.primary : PALETTE.textMuted}
-                    />
-                  </TouchableOpacity>
+                {[1, 2, 3, 4, 5].map((star, sIdx) => (
+                  <Animated.View key={star} style={{ transform: [{ scale: starScales[sIdx] }] }}>
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      accessibilityLabel={`${star} ${appLanguage === 'en' ? 'stars' : 'estrelas'}`}
+                      hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+                      onPress={() => {
+                        Animated.sequence([
+                          Animated.timing(starScales[sIdx], { toValue: 1.25, duration: 90, useNativeDriver: true }),
+                          Animated.spring(starScales[sIdx], { toValue: 1, friction: 4, useNativeDriver: true }),
+                        ]).start();
+                        setSelectedRating(prev => (prev === star ? 0 : star));
+                      }}
+                      style={{ paddingVertical: 6, paddingHorizontal: 4 }}
+                    >
+                      <Ionicons
+                        name={star <= selectedRating ? 'star' : 'star-outline'}
+                        size={22}
+                        color={star <= selectedRating ? PALETTE.primary : PALETTE.textMuted}
+                      />
+                    </TouchableOpacity>
+                  </Animated.View>
                 ))}
               </View>
 
@@ -2202,39 +2217,64 @@ export default function App() {
                 </ScrollView>
               )}
 
-              <Text style={[styles.fieldLabel, { marginTop: 20 }]}>Ou cadastre manualmente:</Text>
-              <TextInput
-                style={styles.inputField}
-                value={musicTitle}
-                onChangeText={setMusicTitle}
-                placeholder="Título da música *"
-                placeholderTextColor={PALETTE.textMuted}
-              />
-              <TextInput
-                style={[styles.inputField, { marginTop: 8 }]}
-                value={musicArtist}
-                onChangeText={setMusicArtist}
-                placeholder="Artista / Banda *"
-                placeholderTextColor={PALETTE.textMuted}
-              />
-              <TextInput
-                style={[styles.inputField, { marginTop: 8 }]}
-                value={musicGenre}
-                onChangeText={setMusicGenre}
-                placeholder="Gênero (opcional)"
-                placeholderTextColor={PALETTE.textMuted}
-              />
-              <TextInput
-                style={[styles.inputField, { marginTop: 8 }]}
-                value={musicCover}
-                onChangeText={setMusicCover}
-                placeholder="URL da Capa (opcional)"
-                placeholderTextColor={PALETTE.textMuted}
-              />
-
-              <TouchableOpacity style={[styles.buttonSubmit, { marginTop: 14 }]} onPress={handleSaveManualMusic}>
-                <Text style={styles.buttonSubmitText}>Salvar música manual</Text>
+              <TouchableOpacity
+                style={[styles.catalogAddButton, { marginTop: 16 }]}
+                onPress={() => {
+                  if (!musicTitle.trim() && apiSearchQuery.trim()) {
+                    setMusicTitle(apiSearchQuery.trim());
+                  }
+                  setShowManualMusicForm(prev => !prev);
+                }}
+              >
+                <Ionicons name={showManualMusicForm ? 'chevron-up' : 'create-outline'} size={15} color={PALETTE.cream} />
+                <Text style={styles.catalogAddButtonText}>
+                  {appLanguage === 'en'
+                    ? showManualMusicForm ? 'Hide manual form' : "Didn't find it? Add manually"
+                    : showManualMusicForm ? 'Ocultar cadastro manual' : 'Não encontrou? Cadastrar manualmente'}
+                </Text>
               </TouchableOpacity>
+
+              {showManualMusicForm && (
+                <>
+                  <Text style={[styles.fieldLabel, { marginTop: 14 }]}>
+                    {appLanguage === 'en' ? 'Manual entry:' : 'Cadastro manual:'}
+                  </Text>
+                  <TextInput
+                    style={styles.inputField}
+                    value={musicTitle}
+                    onChangeText={setMusicTitle}
+                    placeholder={appLanguage === 'en' ? 'Song title *' : 'Título da música *'}
+                    placeholderTextColor={PALETTE.textMuted}
+                  />
+                  <TextInput
+                    style={[styles.inputField, { marginTop: 8 }]}
+                    value={musicArtist}
+                    onChangeText={setMusicArtist}
+                    placeholder={appLanguage === 'en' ? 'Artist / Band *' : 'Artista / Banda *'}
+                    placeholderTextColor={PALETTE.textMuted}
+                  />
+                  <TextInput
+                    style={[styles.inputField, { marginTop: 8 }]}
+                    value={musicGenre}
+                    onChangeText={setMusicGenre}
+                    placeholder={appLanguage === 'en' ? 'Genre (optional)' : 'Gênero (opcional)'}
+                    placeholderTextColor={PALETTE.textMuted}
+                  />
+                  <TextInput
+                    style={[styles.inputField, { marginTop: 8 }]}
+                    value={musicCover}
+                    onChangeText={setMusicCover}
+                    placeholder={appLanguage === 'en' ? 'Cover URL (optional)' : 'URL da Capa (opcional)'}
+                    placeholderTextColor={PALETTE.textMuted}
+                  />
+
+                  <TouchableOpacity style={[styles.buttonSubmit, { marginTop: 14 }]} onPress={handleSaveManualMusic}>
+                    <Text style={styles.buttonSubmitText}>
+                      {appLanguage === 'en' ? 'Save and continue' : 'Salvar e continuar'}
+                    </Text>
+                  </TouchableOpacity>
+                </>
+              )}
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
