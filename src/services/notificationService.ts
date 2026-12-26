@@ -95,15 +95,22 @@ export class NotificationService {
   static async toggleReminder(): Promise<boolean> {
     const current = await this.isReminderEnabled();
     const nextState = !current;
-    await SafeStorage.setItem(NOTIF_KEY, nextState ? 'true' : 'false');
 
     if (nextState) {
-      await this.scheduleDailyNativeNotification(20, 0);
+      const timeStr = await this.getReminderTime();
+      const [h, m] = timeStr.split(':').map(n => parseInt(n, 10));
+      const scheduledId = await this.scheduleDailyNativeNotification(h || 20, m || 0);
+      if (Platform.OS !== 'web' && !scheduledId) {
+        await SafeStorage.setItem(NOTIF_KEY, 'false');
+        return false;
+      }
+      await SafeStorage.setItem(NOTIF_KEY, 'true');
+      return true;
     } else {
+      await SafeStorage.setItem(NOTIF_KEY, 'false');
       await this.cancelDailyNativeNotification();
+      return false;
     }
-
-    return nextState;
   }
 
   static async skipTodayReminderIfLogged(): Promise<void> {

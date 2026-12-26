@@ -29,7 +29,7 @@ import { DataService } from './src/services/dataService';
 import { DailyRecord, Music, User } from './src/types';
 import { calculateStreak } from './src/utils/streak';
 import { getLocalDateString } from './src/utils/date';
-import { t, AppLanguage } from './src/utils/i18n';
+import { t, AppLanguage, getMonthNames, getWeekdays } from './src/utils/i18n';
 import {
   calculateMoodStats,
   calculateGenreStats,
@@ -78,6 +78,7 @@ export default function App() {
   const [forYouTracks, setForYouTracks] = useState<PublicMusicResult[]>([]);
   const [loadingForYou, setLoadingForYou] = useState(false);
   const [profileSubTab, setProfileSubTab] = useState<'summary' | 'insights' | 'achievements'>('summary');
+  const [achievementFilter, setAchievementFilter] = useState<'all' | 'unlocked' | 'locked'>('all');
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [userSearchResults, setUserSearchResults] = useState<User[]>([]);
   const [isSearchingUsers, setIsSearchingUsers] = useState(false);
@@ -168,6 +169,7 @@ export default function App() {
   const [profileName, setProfileName] = useState('');
   const [profileEmail, setProfileEmail] = useState('');
   const [isReminderOn, setIsReminderOn] = useState(false);
+  const [isPrivateProfile, setIsPrivateProfile] = useState(false);
   const [appLanguage, setAppLanguage] = useState<AppLanguage>('pt');
   const [isSpotifyConnected, setIsSpotifyConnected] = useState(false);
   const [reminderTime, setReminderTime] = useState('20:00');
@@ -195,10 +197,14 @@ export default function App() {
         NotificationService.isReminderEnabled(),
         SpotifyService.isConnected(),
       ]);
-      const savedLang = await SafeStorage.getItem('@dailytrack_language');
+      const [savedLang, savedPrivate] = await Promise.all([
+        SafeStorage.getItem('@dailytrack_language'),
+        SafeStorage.getItem('@dailytrack_private_profile'),
+      ]);
       if (savedLang === 'en' || savedLang === 'pt') {
         setAppLanguage(savedLang);
       }
+      setIsPrivateProfile(savedPrivate === 'true');
       setIsSpotifyConnected(spConn);
       if (u?.id) {
         const [fIds, flwIds, seenOnboarding, fDates, freezeAvail] = await Promise.all([
@@ -266,11 +272,11 @@ export default function App() {
   const { topArtist, mostActiveDay } = getTopArtistAndActiveDay(records);
   const monthlyComparison = getMonthlyComparison(records);
   const topSongs = getTopSongs(records).slice(0, 3);
-  const achievements = calculateAchievements(records, streak);
+  const achievements = calculateAchievements(records, streak, appLanguage);
   const onThisDayMemory = records.find(
     r => r.data.slice(5) === todayStr.slice(5) && r.data !== todayStr
   );
-  const monthNames = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+  const monthNames = getMonthNames(appLanguage);
   const calendarData = buildMonthCalendar(records, calendarMonth.year, calendarMonth.month);
 
   const stopAudioPreview = () => {
@@ -331,7 +337,18 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    await DataService.syncOfflineQueue().catch(() => {});
+    const pending = await DataService.getOfflineQueue();
+    if (pending.length > 0) {
+      showFeedback(
+        'Registros pendentes',
+        `Você tem ${pending.length} registro(s) salvo(s) offline. Conecte-se à internet antes de sair para não perdê-los.`,
+        'info'
+      );
+      return;
+    }
     await AuthService.signOut();
+    await refreshStreakWidget();
     setSettingsModalVisible(false);
     setIsLoggedIn(false);
     showFeedback('Sessão encerrada', 'Você saiu da sua conta.');
@@ -544,9 +561,10 @@ export default function App() {
       await NotificationService.skipTodayReminderIfLogged();
       setRecordModalVisible(false);
       await loadData();
+      const latestRecords = await DataService.getRecords();
       const prevUnlocked = new Set(achievements.filter(a => a.unlocked).map(a => a.id));
-      const nextStreak = calculateStreak(records, new Date(), frozenDates);
-      const nextUnlocked = calculateAchievements(records, nextStreak).find(
+      const nextStreak = calculateStreak(latestRecords, new Date(), frozenDates);
+      const nextUnlocked = calculateAchievements(latestRecords, nextStreak).find(
         a => a.unlocked && !prevUnlocked.has(a.id)
       );
       if (nextUnlocked) {
@@ -699,6 +717,9 @@ export default function App() {
     if (currentUser?.id) {
       await SafeStorage.setItem(`@dailytrack_onboarding_seen_${currentUser.id}`, 'true');
     }
+    if (records.length === 0) {
+      setMusicModalVisible(true);
+    }
   };
 
   const loadForYouRecommendations = async () => {
@@ -709,11 +730,34 @@ export default function App() {
     setLoadingForYou(true);
     try {
       const highRated = records.filter(r => (r.avaliacao || 0) >= 4 && r.musica?.artista);
-      const source = highRated.length > 0 ? highRated : records;
-      const seed = source[0]?.musica?.artista || topArtist || genreStats[0]?.genero || 'Música';
-      const results = await searchPublicMusics(seed);
+      const artistPool = new Set<string>();
+      for (const r of highRated) {
+        if (r.musica?.artista) artistPool.add(r.musica.artista);
+      }
+      for (const r of records) {
+        if (r.musica?.artista && artistPool.size < 3) {
+          artistPool.add(r.musica.artista);
+        }
+      }
+      if (artistPool.size === 0 && genreStats[0]?.genero) {
+        artistPool.add(genreStats[0].genero);
+      }
+
+      const seeds = Array.from(artistPool).slice(0, 3);
+      const batches = await Promise.all(seeds.map(seed => searchPublicMusics(seed)));
       const registeredTitles = new Set(records.map(r => r.musica?.titulo?.toLowerCase()));
-      setForYouTracks(results.filter(t => !registeredTitles.has(t.titulo.toLowerCase())));
+
+      const uniqueTracks = new Map<string, PublicMusicResult>();
+      for (const list of batches) {
+        for (const tItem of list) {
+          const key = `${tItem.titulo.toLowerCase()}__${tItem.artista.toLowerCase()}`;
+          if (!registeredTitles.has(tItem.titulo.toLowerCase()) && !uniqueTracks.has(key)) {
+            uniqueTracks.set(key, tItem);
+          }
+        }
+      }
+
+      setForYouTracks(Array.from(uniqueTracks.values()).slice(0, 15));
     } catch {
       setForYouTracks([]);
     } finally {
@@ -935,7 +979,7 @@ export default function App() {
         <View style={styles.headerMeta}>
           <Text style={styles.brandTitle}>DailyTrack</Text>
           <Text style={styles.brandSubtitle}>
-            {hasRegisteredToday ? 'Música de hoje registrada' : 'Nenhuma música registrada hoje'}
+            {hasRegisteredToday ? t(appLanguage, 'todayDone') : t(appLanguage, 'todayPending')}
           </Text>
         </View>
 
@@ -944,7 +988,7 @@ export default function App() {
           <View style={[styles.streakDot, hasRegisteredToday && { backgroundColor: '#10b981' }]} />
           <View>
             <Text style={styles.streakValue}>{streak.currentStreak}d</Text>
-            <Text style={styles.streakSub}>seq. atual</Text>
+            <Text style={styles.streakSub}>{t(appLanguage, 'streakLabel')}</Text>
           </View>
         </View>
       </View>
@@ -957,7 +1001,7 @@ export default function App() {
             <Ionicons name="search" size={16} color={PALETTE.textMuted} />
             <TextInput
               style={styles.searchInput}
-              placeholder="Buscar por faixa, artista ou reflexão..."
+              placeholder={t(appLanguage, 'searchPlaceholder')}
               placeholderTextColor={PALETTE.textMuted}
               value={searchQuery}
               onChangeText={setSearchQuery}
@@ -976,7 +1020,9 @@ export default function App() {
                   {t(appLanguage, 'restartStreakTitle')}
                 </Text>
                 <Text style={styles.catalogDesc}>
-                  Seus {streak.totalDays} registros e seu recorde de {streak.bestStreak}d continuam salvos. Que tal escolher a música de hoje?
+                  {appLanguage === 'en'
+                    ? `Your ${streak.totalDays} entries and ${streak.bestStreak}d record are safe. Pick today's song?`
+                    : `Seus ${streak.totalDays} registros e seu recorde de ${streak.bestStreak}d continuam salvos. Que tal escolher a música de hoje?`}
                 </Text>
               </TouchableOpacity>
               {canUseFreeze && currentUser?.id && (
@@ -1214,7 +1260,7 @@ export default function App() {
               </View>
 
               <View style={styles.calendarWeekRow}>
-                {['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((d, i) => (
+                {getWeekdays(appLanguage).map((d, i) => (
                   <Text key={i} style={styles.calendarWeekLabel}>{d}</Text>
                 ))}
               </View>
@@ -1284,9 +1330,9 @@ export default function App() {
           <View style={styles.subHeader}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.subHeaderTitle}>Para você</Text>
+                <Text style={styles.subHeaderTitle}>{t(appLanguage, 'forYouTitle')}</Text>
                 <Text style={styles.subHeaderDesc}>
-                  Sugestões baseadas no que você registra e avalia.
+                  {t(appLanguage, 'forYouSubtitle')}
                 </Text>
               </View>
               <TouchableOpacity style={styles.profileEditButton} onPress={loadForYouRecommendations}>
@@ -1456,7 +1502,7 @@ export default function App() {
             <View style={{ flex: 1, paddingHorizontal: 18 }}>
               <View style={[styles.subHeader, { paddingHorizontal: 0 }]}>
                 <Text style={styles.subHeaderTitle}>{t(appLanguage, 'exploreTitle')}</Text>
-                <Text style={styles.subHeaderDesc}>Busque outros usuários para ver o mural musical deles.</Text>
+                <Text style={styles.subHeaderDesc}>{t(appLanguage, 'exploreSubtitle')}</Text>
               </View>
 
               <View style={[styles.searchContainer, { marginHorizontal: 0, marginBottom: 14 }]}>
@@ -1465,7 +1511,7 @@ export default function App() {
                   style={styles.searchInput}
                   value={userSearchQuery}
                   onChangeText={handleSearchUsers}
-                  placeholder="Buscar por nome de usuário..."
+                  placeholder={t(appLanguage, 'explorePlaceholder')}
                   placeholderTextColor={PALETTE.textMuted}
                   autoCapitalize="none"
                 />
@@ -1493,12 +1539,14 @@ export default function App() {
                   <View style={styles.emptyFeed}>
                     <Ionicons name="people-outline" size={32} color={PALETTE.textMuted} />
                     <Text style={styles.emptyTitle}>
-                      {userSearchQuery.trim() ? 'Nenhum usuário encontrado' : 'Descubra outros diários'}
+                      {userSearchQuery.trim()
+                        ? appLanguage === 'en' ? 'No users found' : 'Nenhum usuário encontrado'
+                        : t(appLanguage, 'exploreEmptyTitle')}
                     </Text>
                     <Text style={styles.emptyDesc}>
                       {userSearchQuery.trim()
-                        ? 'Tente buscar por outro nome ou e-mail.'
-                        : 'Digite o nome ou e-mail de alguém acima para visitar o mural.'}
+                        ? appLanguage === 'en' ? 'Try searching for another name.' : 'Tente buscar por outro nome.'
+                        : t(appLanguage, 'exploreEmptyDesc')}
                     </Text>
                   </View>
                 }
@@ -1554,7 +1602,7 @@ export default function App() {
               style={styles.profileEditButton}
               onPress={() => setProfileModalVisible(true)}
             >
-              <Text style={styles.profileEditButtonText}>Editar</Text>
+              <Text style={styles.profileEditButtonText}>{t(appLanguage, 'editBtn')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.profileEditButton, { paddingHorizontal: 10 }]}
@@ -1577,19 +1625,19 @@ export default function App() {
           <View style={styles.statsPanel}>
             <View style={styles.statMetric}>
               <Text style={styles.statNumber}>{streak.totalDays}</Text>
-              <Text style={styles.statDescription}>Dias salvos</Text>
+              <Text style={styles.statDescription}>{t(appLanguage, 'daysSaved')}</Text>
             </View>
             <View style={styles.statMetricDivider} />
             <View style={styles.statMetric}>
               <Text style={[styles.statNumber, { color: PALETTE.primary }]}>{streak.currentStreak}d</Text>
               <Text style={styles.statDescription}>
-                {hasRegisteredToday ? 'Hoje: concluído' : 'Sequência ativa'}
+                {hasRegisteredToday ? t(appLanguage, 'todayCompleted') : t(appLanguage, 'activeStreak')}
               </Text>
             </View>
             <View style={styles.statMetricDivider} />
             <View style={styles.statMetric}>
               <Text style={styles.statNumber}>{streak.bestStreak}d</Text>
-              <Text style={styles.statDescription}>Melhor marca</Text>
+              <Text style={styles.statDescription}>{t(appLanguage, 'bestStreak')}</Text>
             </View>
           </View>
 
@@ -1598,13 +1646,13 @@ export default function App() {
               style={[styles.catalogAddButton, { flex: 1 }]}
               onPress={() => handleOpenConnections('following')}
             >
-              <Text style={styles.catalogAddButtonText}>{followingIds.length} Seguindo</Text>
+              <Text style={styles.catalogAddButtonText}>{followingIds.length} {t(appLanguage, 'following')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.catalogAddButton, { flex: 1 }]}
               onPress={() => handleOpenConnections('followers')}
             >
-              <Text style={styles.catalogAddButtonText}>{followersIds.length} Seguidores</Text>
+              <Text style={styles.catalogAddButtonText}>{followersIds.length} {t(appLanguage, 'followers')}</Text>
             </TouchableOpacity>
           </View>
 
@@ -1614,7 +1662,7 @@ export default function App() {
               onPress={() => setProfileSubTab('summary')}
             >
               <Text style={[styles.authTabText, profileSubTab === 'summary' && styles.authTabTextActive]}>
-                Resumo
+                {t(appLanguage, 'summary')}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -1622,7 +1670,7 @@ export default function App() {
               onPress={() => setProfileSubTab('insights')}
             >
               <Text style={[styles.authTabText, profileSubTab === 'insights' && styles.authTabTextActive]}>
-                Insights
+                {t(appLanguage, 'insights')}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -1630,7 +1678,7 @@ export default function App() {
               onPress={() => setProfileSubTab('achievements')}
             >
               <Text style={[styles.authTabText, profileSubTab === 'achievements' && styles.authTabTextActive]}>
-                Conquistas ({achievements.filter(a => a.unlocked).length}/{achievements.length})
+                {t(appLanguage, 'achievements')} ({achievements.filter(a => a.unlocked).length}/{achievements.length})
               </Text>
             </TouchableOpacity>
           </View>
@@ -1751,9 +1799,11 @@ export default function App() {
             </>
           ) : (
           <View style={styles.insightsSection}>
-            <Text style={styles.catalogTitle}>Conquistas</Text>
+            <Text style={styles.catalogTitle}>{t(appLanguage, 'achievements')}</Text>
             <Text style={styles.catalogDesc}>
-              {achievements.filter(a => a.unlocked).length} de {achievements.length} medalhas desbloqueadas.
+              {appLanguage === 'en'
+                ? `${achievements.filter(a => a.unlocked).length} of ${achievements.length} badges unlocked.`
+                : `${achievements.filter(a => a.unlocked).length} de ${achievements.length} medalhas desbloqueadas.`}
             </Text>
             {nextAchievement && (
               <View style={[styles.catalogSection, { marginTop: 10, borderColor: PALETTE.primary }]}>
@@ -1766,8 +1816,44 @@ export default function App() {
                 </Text>
               </View>
             )}
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+              {[
+                { key: 'all' as const, label: appLanguage === 'en' ? 'All' : 'Todas' },
+                { key: 'unlocked' as const, label: appLanguage === 'en' ? 'Unlocked' : 'Desbloqueadas' },
+                { key: 'locked' as const, label: appLanguage === 'en' ? 'Locked' : 'Bloqueadas' },
+              ].map(f => (
+                <TouchableOpacity
+                  key={f.key}
+                  accessibilityRole="button"
+                  accessibilityLabel={f.label}
+                  style={[
+                    styles.genreChip,
+                    achievementFilter === f.key && styles.genreChipSelected,
+                    { flex: 1, alignItems: 'center' },
+                  ]}
+                  onPress={() => setAchievementFilter(f.key)}
+                >
+                  <Text
+                    style={[
+                      styles.genreChipText,
+                      achievementFilter === f.key && styles.genreChipTextSelected,
+                    ]}
+                  >
+                    {f.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
             <View style={styles.achievementsGrid}>
-              {achievements.map(badge => (
+              {achievements
+                .filter(b =>
+                  achievementFilter === 'all'
+                    ? true
+                    : achievementFilter === 'unlocked'
+                      ? b.unlocked
+                      : !b.unlocked
+                )
+                .map(badge => (
                 <View
                   key={badge.id}
                   style={[styles.achievementCard, !badge.unlocked && styles.achievementCardLocked]}
@@ -1804,6 +1890,8 @@ export default function App() {
         <Animated.View style={{ transform: [{ scale: fabScale }] }}>
           <TouchableOpacity
             style={styles.floatingAction}
+            accessibilityRole="button"
+            accessibilityLabel={hasRegisteredToday ? t(appLanguage, 'editToday') : t(appLanguage, 'registerToday')}
             onPress={handleOpenNewRecord}
             onPressIn={() =>
               Animated.timing(fabScale, { toValue: 0.96, duration: 90, useNativeDriver: true }).start()
@@ -1905,6 +1993,34 @@ export default function App() {
 
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 20 }}>
               <Text style={styles.fieldLabel}>Data do Registro (AAAA-MM-DD)</Text>
+              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
+                {[
+                  { label: appLanguage === 'en' ? 'Today' : 'Hoje', value: todayStr },
+                  {
+                    label: appLanguage === 'en' ? 'Yesterday' : 'Ontem',
+                    value: getLocalDateString(new Date(Date.now() - 86400000)),
+                  },
+                ].map(opt => (
+                  <TouchableOpacity
+                    key={opt.label}
+                    style={[
+                      styles.genreChip,
+                      selectedDate === opt.value && styles.genreChipSelected,
+                      { flex: 1, alignItems: 'center' },
+                    ]}
+                    onPress={() => setSelectedDate(opt.value)}
+                  >
+                    <Text
+                      style={[
+                        styles.genreChipText,
+                        selectedDate === opt.value && styles.genreChipTextSelected,
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
               <TextInput
                 style={styles.inputField}
                 value={selectedDate}
@@ -1987,8 +2103,11 @@ export default function App() {
                 {[1, 2, 3, 4, 5].map(star => (
                   <TouchableOpacity
                     key={star}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${star} ${appLanguage === 'en' ? 'stars' : 'estrelas'}`}
+                    hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
                     onPress={() => setSelectedRating(prev => (prev === star ? 0 : star))}
-                    style={{ paddingVertical: 4 }}
+                    style={{ paddingVertical: 6, paddingHorizontal: 4 }}
                   >
                     <Ionicons
                       name={star <= selectedRating ? 'star' : 'star-outline'}
@@ -2833,18 +2952,30 @@ export default function App() {
               />
             </View>
             <Text style={styles.feedbackTitle}>
-              {onboardingStep === 0
-                ? 'Bem-vindo ao DailyTrack'
-                : onboardingStep === 1
-                  ? '1 música por dia'
-                  : 'Construa seu mural'}
+              {appLanguage === 'en'
+                ? onboardingStep === 0
+                  ? 'Welcome to DailyTrack'
+                  : onboardingStep === 1
+                    ? '1 song a day'
+                    : 'Build your wall'
+                : onboardingStep === 0
+                  ? 'Bem-vindo ao DailyTrack'
+                  : onboardingStep === 1
+                    ? '1 música por dia'
+                    : 'Construa seu mural'}
             </Text>
             <Text style={styles.feedbackMessage}>
-              {onboardingStep === 0
-                ? 'Cada dia tem uma trilha sonora. Registre a faixa que marcou o seu dia.'
-                : onboardingStep === 1
-                  ? 'Registre diariamente para manter sua sequência (streak) ativa e desbloquear conquistas.'
-                  : 'Acompanhe seu calendário de capas, estatísticas e compartilhe nos Stories.'}
+              {appLanguage === 'en'
+                ? onboardingStep === 0
+                  ? 'Every day has a soundtrack. Log the track that marked your day.'
+                  : onboardingStep === 1
+                    ? 'Log daily to keep your streak active and unlock achievements.'
+                    : 'Track your cover calendar, stats, and share on Stories.'
+                : onboardingStep === 0
+                  ? 'Cada dia tem uma trilha sonora. Registre a faixa que marcou o seu dia.'
+                  : onboardingStep === 1
+                    ? 'Registre diariamente para manter sua sequência (streak) ativa e desbloquear conquistas.'
+                    : 'Acompanhe seu calendário de capas, estatísticas e compartilhe nos Stories.'}
             </Text>
             <View style={{ flexDirection: 'row', gap: 10, width: '100%', marginTop: 18 }}>
               {onboardingStep < 2 ? (
@@ -2852,14 +2983,14 @@ export default function App() {
                   style={[styles.buttonSubmit, { flex: 1 }]}
                   onPress={() => setOnboardingStep(s => s + 1)}
                 >
-                  <Text style={styles.buttonSubmitText}>Próximo</Text>
+                  <Text style={styles.buttonSubmitText}>{appLanguage === 'en' ? 'Next' : 'Próximo'}</Text>
                 </TouchableOpacity>
               ) : (
                 <TouchableOpacity
                   style={[styles.buttonSubmit, { flex: 1 }]}
                   onPress={handleCloseOnboarding}
                 >
-                  <Text style={styles.buttonSubmitText}>Começar</Text>
+                  <Text style={styles.buttonSubmitText}>{appLanguage === 'en' ? 'Get started' : 'Começar'}</Text>
                 </TouchableOpacity>
               )}
             </View>

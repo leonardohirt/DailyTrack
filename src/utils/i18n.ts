@@ -172,3 +172,15 @@ export type TranslationKey = keyof typeof DICTIONARY.pt;
 export function t(lang: AppLanguage, key: TranslationKey): string {
   return DICTIONARY[lang]?.[key] || DICTIONARY.pt[key];
 }
+
+export function getMonthNames(lang: AppLanguage): string[] {
+  return lang === 'en'
+    ? ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+    : ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+}
+
+export function getWeekdays(lang: AppLanguage): string[] {
+  return lang === 'en'
+    ? ['S', 'M', 'T', 'W', 'T', 'F', 'S']
+    : ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+}

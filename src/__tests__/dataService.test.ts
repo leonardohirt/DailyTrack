@@ -17,6 +17,7 @@ jest.mock('../services/storage', () => {
 });
 
 import { DataService } from '../services/dataService';
+import { getLocalDateString } from '../utils/date';
 
 describe('DataService validations & offline queue', () => {
   beforeEach(async () => {
@@ -42,7 +43,7 @@ describe('DataService validations & offline queue', () => {
   });
 
   it('salva registro offline na fila e bloqueia duplicata no mesmo dia', async () => {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getLocalDateString();
     const saved = await DataService.saveRecord({
       usuario_id: 'u1',
       musica_id: 'm1',

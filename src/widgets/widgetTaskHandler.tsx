@@ -10,9 +10,16 @@ async function getWidgetData() {
   let currentStreak = 0;
   let totalDays = 0;
   let registeredToday = false;
+  let lang: 'pt' | 'en' = 'pt';
 
   try {
-    const raw = await SafeStorage.getItem('@dailytrack_records');
+    const [raw, savedLang] = await Promise.all([
+      SafeStorage.getItem('@dailytrack_records'),
+      SafeStorage.getItem('@dailytrack_language'),
+    ]);
+    if (savedLang === 'en' || savedLang === 'pt') {
+      lang = savedLang;
+    }
     if (raw) {
       const records: DailyRecord[] = JSON.parse(raw);
       const stats = calculateStreak(records);
@@ -25,7 +32,7 @@ async function getWidgetData() {
     // fallback to zeros
   }
 
-  return { currentStreak, totalDays, registeredToday };
+  return { currentStreak, totalDays, registeredToday, lang };
 }
 
 export async function refreshStreakWidget(): Promise<void> {
@@ -40,6 +47,7 @@ export async function refreshStreakWidget(): Promise<void> {
           currentStreak={data.currentStreak}
           totalDays={data.totalDays}
           registeredToday={data.registeredToday}
+          lang={data.lang}
         />
       ),
     });
@@ -49,7 +57,7 @@ export async function refreshStreakWidget(): Promise<void> {
 }
 
 export async function widgetTaskHandler(props: WidgetTaskHandlerProps) {
-  const { currentStreak, totalDays, registeredToday } = await getWidgetData();
+  const { currentStreak, totalDays, registeredToday, lang } = await getWidgetData();
 
   switch (props.widgetAction) {
     case 'WIDGET_ADDED':
@@ -60,6 +68,7 @@ export async function widgetTaskHandler(props: WidgetTaskHandlerProps) {
           currentStreak={currentStreak}
           totalDays={totalDays}
           registeredToday={registeredToday}
+          lang={lang}
         />
       );
       break;

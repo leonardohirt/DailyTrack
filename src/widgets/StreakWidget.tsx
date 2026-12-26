@@ -5,12 +5,27 @@ interface StreakWidgetProps {
   currentStreak: number;
   totalDays: number;
   registeredToday: boolean;
+  lang?: 'pt' | 'en';
 }
 
-export function StreakWidget({ currentStreak, totalDays, registeredToday }: StreakWidgetProps) {
+export function StreakWidget({
+  currentStreak,
+  totalDays,
+  registeredToday,
+  lang = 'pt',
+}: StreakWidgetProps) {
+  const en = lang === 'en';
+  const statusText = registeredToday
+    ? en ? 'Today OK' : 'Hoje OK'
+    : en ? 'Pending' : 'Pendente';
+  const daysText = en
+    ? `${totalDays} ${totalDays === 1 ? 'day' : 'days'}`
+    : `${totalDays} ${totalDays === 1 ? 'dia' : 'dias'}`;
+
   return (
     <FlexWidget
       clickAction="OPEN_APP"
+      accessibilityLabel={`DailyTrack: ${currentStreak} ${en ? 'day streak' : 'dias de sequência'}, ${statusText}`}
       style={{
         height: 'match_parent',
         width: 'match_parent',
@@ -48,7 +63,7 @@ export function StreakWidget({ currentStreak, totalDays, registeredToday }: Stre
           }}
         >
           <TextWidget
-            text={registeredToday ? 'Hoje OK' : 'Pendente'}
+            text={statusText}
             style={{
               fontSize: 10,
               fontWeight: '700',
@@ -86,7 +101,7 @@ export function StreakWidget({ currentStreak, totalDays, registeredToday }: Stre
         </FlexWidget>
 
         <TextWidget
-          text={`${totalDays} ${totalDays === 1 ? 'dia' : 'dias'}`}
+          text={daysText}
           style={{
             fontSize: 11,
             fontWeight: '600',
