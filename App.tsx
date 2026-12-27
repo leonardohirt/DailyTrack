@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   StyleSheet,
   Text,
@@ -102,6 +102,7 @@ export default function App() {
   const [recordModalVisible, setRecordModalVisible] = useState(false);
   const [editingRecord, setEditingRecord] = useState<DailyRecord | null>(null);
   const [musicModalVisible, setMusicModalVisible] = useState(false);
+  const [isSavingRecord, setIsSavingRecord] = useState(false);
   const [showManualMusicForm, setShowManualMusicForm] = useState(false);
   const [profileModalVisible, setProfileModalVisible] = useState(false);
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
@@ -379,12 +380,17 @@ export default function App() {
         mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [1, 1],
-        quality: 0.7,
+        quality: 0.35,
+        base64: true,
       });
-      if (!result.canceled && result.assets?.[0]?.uri) {
+      if (!result.canceled && result.assets?.[0]) {
+        const asset = result.assets[0];
+        const avatarDataUri = asset.base64
+          ? `data:image/jpeg;base64,${asset.base64}`
+          : asset.uri;
         const updated = await DataService.saveUser({
           ...currentUser,
-          avatar_url: result.assets[0].uri,
+          avatar_url: avatarDataUri,
         });
         setCurrentUser(updated);
       }
@@ -393,16 +399,22 @@ export default function App() {
     }
   };
 
-  const handleSearchUsers = async (query: string) => {
+  const musicSearchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const userSearchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleSearchUsers = (query: string) => {
     setUserSearchQuery(query);
+    if (userSearchTimeoutRef.current) clearTimeout(userSearchTimeoutRef.current);
     if (!query.trim()) {
       setUserSearchResults([]);
       return;
     }
     setIsSearchingUsers(true);
-    const results = await DataService.searchUsers(query);
-    setUserSearchResults(results.filter(u => u.id !== currentUser?.id));
-    setIsSearchingUsers(false);
+    userSearchTimeoutRef.current = setTimeout(async () => {
+      const results = await DataService.searchUsers(query);
+      setUserSearchResults(results.filter(u => u.id !== currentUser?.id));
+      setIsSearchingUsers(false);
+    }, 300);
   };
 
   const handleOpenPublicUser = async (user: User) => {
@@ -546,6 +558,8 @@ export default function App() {
       return;
     }
 
+    if (isSavingRecord) return;
+    setIsSavingRecord(true);
     try {
       const parsedTags = recordTagsInput
         .split(',')
@@ -566,8 +580,8 @@ export default function App() {
       if (Platform.OS !== 'web') {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
-      await NotificationService.skipTodayReminderIfLogged();
       setRecordModalVisible(false);
+      await NotificationService.skipTodayReminderIfLogged();
       await loadData();
       const latestRecords = await DataService.getRecords();
       const prevUnlocked = new Set(achievements.filter(a => a.unlocked).map(a => a.id));
@@ -582,6 +596,8 @@ export default function App() {
       }
     } catch (e: any) {
       showFeedback('Erro ao Salvar', e.message || 'Não foi possível salvar o registro.');
+    } finally {
+      setIsSavingRecord(false);
     }
   };
 
@@ -2058,14 +2074,23 @@ export default function App() {
                   );
                 }
                 return (
-                  <View style={[styles.pickerTrackItem, styles.pickerTrackItemSelected, { width: '100%', marginBottom: 16 }]}>
-                    <Image source={{ uri: selectedTrack.capa_url }} style={styles.pickerTrackThumb} />
+                  <View
+                    style={[
+                      styles.pickerTrackItem,
+                      styles.pickerTrackItemSelected,
+                      { width: '100%', marginBottom: 16, padding: 12, borderRadius: 14 },
+                    ]}
+                  >
+                    <Image
+                      source={{ uri: selectedTrack.capa_url }}
+                      style={[styles.pickerTrackThumb, { width: 58, height: 58, borderRadius: 10 }]}
+                    />
                     <View style={{ flex: 1 }}>
-                      <Text style={[styles.pickerTrackTitle, { color: PALETTE.cream }]} numberOfLines={1}>
+                      <Text style={[styles.pickerTrackTitle, { color: PALETTE.cream, fontSize: 15 }]} numberOfLines={1}>
                         {selectedTrack.titulo}
                       </Text>
-                      <Text style={styles.pickerTrackArtist} numberOfLines={1}>
-                        {selectedTrack.artista}
+                      <Text style={[styles.pickerTrackArtist, { marginTop: 2 }]} numberOfLines={1}>
+                        {selectedTrack.artista} {selectedTrack.genero ? `• ${selectedTrack.genero}` : ''}
                       </Text>
                     </View>
                   </View>
@@ -2142,9 +2167,17 @@ export default function App() {
                 placeholderTextColor={PALETTE.textMuted}
               />
 
-              <TouchableOpacity style={styles.buttonSubmit} onPress={handleSaveRecord}>
+              <TouchableOpacity
+                style={[styles.buttonSubmit, isSavingRecord && { opacity: 0.6 }]}
+                onPress={handleSaveRecord}
+                disabled={isSavingRecord}
+              >
                 <Text style={styles.buttonSubmitText}>
-                  {editingRecord ? t(appLanguage, 'updateEntry') : t(appLanguage, 'saveEntry')}
+                  {isSavingRecord
+                    ? appLanguage === 'en' ? 'Saving...' : 'Salvando...'
+                    : editingRecord
+                      ? t(appLanguage, 'updateEntry')
+                      : t(appLanguage, 'saveEntry')}
                 </Text>
               </TouchableOpacity>
             </ScrollView>

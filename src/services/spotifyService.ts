@@ -122,14 +122,19 @@ export class SpotifyService {
     const token = await this.getValidAccessToken();
     if (!token) return [];
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+
     try {
       const encoded = encodeURIComponent(query.trim());
       const res = await fetch(
         `https://api.spotify.com/v1/search?q=${encoded}&type=track&limit=12`,
         {
           headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
         }
       );
+      clearTimeout(timeoutId);
 
       if (!res.ok) return [];
       const data = await res.json();
@@ -151,6 +156,7 @@ export class SpotifyService {
         external_url: track.external_urls?.spotify,
       }));
     } catch {
+      clearTimeout(timeoutId);
       return [];
     }
   }

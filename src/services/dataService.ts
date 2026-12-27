@@ -22,11 +22,14 @@ const isSafeHttpsUrl = (url?: string): boolean => {
   return url.trim().startsWith('https://');
 };
 
+let cachedUserMemory: User | null = null;
+
 export class DataService {
   /**
    * Limpa todo o cache local e reseta os dados
    */
   static async clearLocalData(): Promise<void> {
+    cachedUserMemory = null;
     await SafeStorage.removeItem(STORAGE_KEYS.MUSICS);
     await SafeStorage.removeItem(STORAGE_KEYS.RECORDS);
     await SafeStorage.removeItem(STORAGE_KEYS.OFFLINE_QUEUE);
@@ -128,6 +131,7 @@ export class DataService {
     }
 
     await SafeStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
+    await SafeStorage.setItem('@dailytrack_session_user', JSON.stringify(user));
     return user;
   }
 

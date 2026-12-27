@@ -76,10 +76,12 @@ export class SocialService {
   static async getFollowersIds(userId: string): Promise<string[]> {
     if (!isSupabaseConfigured() || !userId) return [];
     try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const effectiveId = sessionData?.session?.user?.id || userId;
       const { data, error } = await supabase
         .from('friends')
         .select('follower_id')
-        .eq('following_id', userId);
+        .eq('following_id', effectiveId);
       if (data && !error) {
         return data.map((r: any) => r.follower_id);
       }

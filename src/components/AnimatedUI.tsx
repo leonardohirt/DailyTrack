@@ -38,28 +38,26 @@ export const AnimatedBar: React.FC<{
   percentage: number;
   color: string;
 }> = ({ percentage, color }) => {
-  const widthAnim = useRef(new Animated.Value(0)).current;
+  const scaleAnim = useRef(new Animated.Value(0)).current;
+  const targetRatio = Math.max(0, Math.min(1, percentage / 100));
 
   useEffect(() => {
-    Animated.timing(widthAnim, {
-      toValue: percentage,
-      duration: 450,
-      useNativeDriver: false,
+    Animated.timing(scaleAnim, {
+      toValue: targetRatio,
+      duration: 420,
+      useNativeDriver: true,
     }).start();
-  }, [percentage]);
-
-  const widthInterpolated = widthAnim.interpolate({
-    inputRange: [0, 100],
-    outputRange: ['0%', '100%'],
-  });
+  }, [targetRatio]);
 
   return (
     <Animated.View
       style={{
         height: '100%',
+        width: '100%',
         backgroundColor: color,
         borderRadius: 3,
-        width: widthInterpolated,
+        transformOrigin: 'left',
+        transform: [{ scaleX: scaleAnim }],
       }}
     />
   );

@@ -173,14 +173,15 @@ export function t(lang: AppLanguage, key: TranslationKey): string {
   return DICTIONARY[lang]?.[key] || DICTIONARY.pt[key];
 }
 
+const MONTH_NAMES_PT = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+const MONTH_NAMES_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const WEEKDAYS_PT = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+const WEEKDAYS_EN = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
 export function getMonthNames(lang: AppLanguage): string[] {
-  return lang === 'en'
-    ? ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-    : ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+  return lang === 'en' ? MONTH_NAMES_EN : MONTH_NAMES_PT;
 }
 
 export function getWeekdays(lang: AppLanguage): string[] {
-  return lang === 'en'
-    ? ['S', 'M', 'T', 'W', 'T', 'F', 'S']
-    : ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+  return lang === 'en' ? WEEKDAYS_EN : WEEKDAYS_PT;
 }
