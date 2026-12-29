@@ -18,6 +18,7 @@ import {
   ActivityIndicator,
   Linking,
   Animated,
+  Easing,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { createAudioPlayer, AudioPlayer } from 'expo-audio';
@@ -77,7 +78,47 @@ const MOOD_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
 export default function App() {
   const [currentTab, setCurrentTab] = useState<'feed' | 'mural' | 'foryou' | 'explore' | 'profile'>('feed');
   const [forYouTracks, setForYouTracks] = useState<PublicMusicResult[]>([]);
+  const [forYouGenreFilter, setForYouGenreFilter] = useState<string>('ALL');
+  const [forYouSubTab, setForYouSubTab] = useState<'music' | 'news'>('music');
+  const [musicNews, setMusicNews] = useState<{ id: string; title: string; source: string; url: string; image: string }[]>([]);
+  const [artistModalVisible, setArtistModalVisible] = useState(false);
+  const [selectedArtistName, setSelectedArtistName] = useState('');
+  const [artistTracks, setArtistTracks] = useState<PublicMusicResult[]>([]);
+  const [artistBio, setArtistBio] = useState<{ extract?: string; description?: string; thumbnail?: string } | null>(null);
+  const [loadingArtist, setLoadingArtist] = useState(false);
+
+  const handleOpenArtistProfile = async (artistName: string) => {
+    const clean = artistName.trim();
+    if (!clean) return;
+    setSelectedArtistName(clean);
+    setArtistBio(null);
+    setArtistModalVisible(true);
+    setLoadingArtist(true);
+    try {
+      const wikiLang = appLanguage === 'en' ? 'en' : 'pt';
+      const [results, wikiRes] = await Promise.all([
+        searchPublicMusics(clean),
+        fetch(`https://${wikiLang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(clean)}`)
+          .then(r => (r.ok ? r.json() : null))
+          .catch(() => null),
+      ]);
+      setArtistTracks(results);
+      if (wikiRes && wikiRes.extract) {
+        setArtistBio({
+          extract: wikiRes.extract,
+          description: wikiRes.description,
+          thumbnail: wikiRes.thumbnail?.source,
+        });
+      }
+    } catch {
+      setArtistTracks([]);
+    } finally {
+      setLoadingArtist(false);
+    }
+  };
   const [loadingForYou, setLoadingForYou] = useState(false);
+  const [highlightMusicIds, setHighlightMusicIds] = useState<string[]>([]);
+  const [highlightsModalVisible, setHighlightsModalVisible] = useState(false);
   const [profileSubTab, setProfileSubTab] = useState<'summary' | 'insights' | 'achievements'>('summary');
   const [achievementFilter, setAchievementFilter] = useState<'all' | 'unlocked' | 'locked'>('all');
   const [userSearchQuery, setUserSearchQuery] = useState('');
@@ -92,6 +133,84 @@ export default function App() {
     return { year: now.getFullYear(), month: now.getMonth() };
   });
   const [playingPreviewUrl, setPlayingPreviewUrl] = useState<string | null>(null);
+  const vinylSpinAnim = useRef(new Animated.Value(0)).current;
+  const eqAnims = useRef([
+    new Animated.Value(0.35),
+    new Animated.Value(0.75),
+    new Animated.Value(0.5),
+    new Animated.Value(0.9),
+  ]).current;
+
+  useEffect(() => {
+    fetch('https://www.reddit.com/r/Music/hot.json?limit=10')
+      .then(res => res.json())
+      .then(json => {
+        const posts = (json?.data?.children || [])
+          .map((c: any) => c.data)
+          .filter((p: any) => p && !p.stickied && p.title)
+          .slice(0, 8)
+          .map((p: any) => ({
+            id: p.id,
+            title: p.title,
+            source: p.domain || 'r/Music',
+            url: p.url?.startsWith('http') ? p.url : `https://www.reddit.com${p.permalink}`,
+            image:
+              p.thumbnail && p.thumbnail.startsWith('http')
+                ? p.thumbnail
+                : 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop&q=80',
+          }));
+        if (posts.length > 0) setMusicNews(posts);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    stopAudioPreview();
+  }, [currentTab]);
+
+  useEffect(() => {
+    if (!playingPreviewUrl) {
+      vinylSpinAnim.stopAnimation();
+      vinylSpinAnim.setValue(0);
+      eqAnims.forEach(a => a.stopAnimation());
+      return;
+    }
+
+    const spinLoop = Animated.loop(
+      Animated.timing(vinylSpinAnim, {
+        toValue: 1,
+        duration: 4000,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      })
+    );
+    spinLoop.start();
+
+    const eqLoops = eqAnims.map((anim, idx) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(anim, {
+            toValue: 1,
+            duration: 240 + idx * 70,
+            easing: Easing.inOut(Easing.ease),
+            useNativeDriver: true,
+          }),
+          Animated.timing(anim, {
+            toValue: 0.25,
+            duration: 220 + idx * 60,
+            easing: Easing.inOut(Easing.ease),
+            useNativeDriver: true,
+          }),
+        ])
+      )
+    );
+    eqLoops.forEach(l => l.start());
+
+    return () => {
+      spinLoop.stop();
+      eqLoops.forEach(l => l.stop());
+    };
+  }, [playingPreviewUrl, vinylSpinAnim, eqAnims]);
   const audioPlayerRef = useRef<AudioPlayer | null>(null);
   const [records, setRecords] = useState<DailyRecord[]>([]);
   const [musics, setMusics] = useState<Music[]>([]);
@@ -214,17 +333,25 @@ export default function App() {
       setIsPrivateProfile(savedPrivate === 'true');
       setIsSpotifyConnected(spConn);
       if (u?.id) {
-        const [fIds, flwIds, seenOnboarding, fDates, freezeAvail] = await Promise.all([
+        const [fIds, flwIds, seenOnboarding, fDates, freezeAvail, savedHighlights] = await Promise.all([
           SocialService.getFollowingIds(u.id),
           SocialService.getFollowersIds(u.id),
           SafeStorage.getItem(`@dailytrack_onboarding_seen_${u.id}`),
           FreezeService.getFrozenDates(u.id),
           FreezeService.canUseFreezeThisMonth(u.id),
+          SafeStorage.getItem(`@dailytrack_highlights_${u.id}`),
         ]);
         setFollowingIds(fIds);
         setFollowersIds(flwIds);
         setFrozenDates(fDates);
         setCanUseFreeze(freezeAvail);
+        if (savedHighlights) {
+          try {
+            setHighlightMusicIds(JSON.parse(savedHighlights));
+          } catch {
+            setHighlightMusicIds([]);
+          }
+        }
         if (!seenOnboarding) {
           setOnboardingStep(0);
           setOnboardingVisible(true);
@@ -781,7 +908,12 @@ export default function App() {
         }
       }
 
-      setForYouTracks(Array.from(uniqueTracks.values()).slice(0, 15));
+      let finalTracks = Array.from(uniqueTracks.values()).slice(0, 15);
+      if (finalTracks.length === 0) {
+        const fallback = await searchPublicMusics('Pop');
+        finalTracks = fallback.filter(t => !registeredTitles.has(t.titulo.toLowerCase())).slice(0, 12);
+      }
+      setForYouTracks(finalTracks);
     } catch {
       setForYouTracks([]);
     } finally {
@@ -995,8 +1127,8 @@ export default function App() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="light-content" />
+    <View style={styles.container}>
+      <StatusBar hidden={true} />
 
       {/* CABEÇALHO EDITORIAL */}
       <View style={styles.header}>
@@ -1008,10 +1140,33 @@ export default function App() {
         </View>
 
         {/* METRICA DE STREAK */}
-        <View style={styles.streakIndicator}>
-          <View style={[styles.streakDot, hasRegisteredToday && { backgroundColor: '#10b981' }]} />
+        <View
+          style={[
+            styles.streakIndicator,
+            {
+              borderColor: 'rgba(229, 90, 79, 0.55)',
+              backgroundColor: 'rgba(229, 90, 79, 0.14)',
+              borderRadius: 14,
+              paddingHorizontal: 12,
+              paddingVertical: 7,
+              shadowColor: PALETTE.primary,
+              shadowOffset: { width: 0, height: 2 },
+              shadowOpacity: 0.25,
+              shadowRadius: 8,
+              elevation: 4,
+            },
+          ]}
+        >
+          <Ionicons
+            name="flame"
+            size={18}
+            color={PALETTE.primary}
+            style={{ marginRight: 2 }}
+          />
           <View>
-            <Text style={styles.streakValue}>{streak.currentStreak}d</Text>
+            <Text style={[styles.streakValue, { color: PALETTE.cream }]}>
+              {streak.currentStreak}d
+            </Text>
             <Text style={styles.streakSub}>{t(appLanguage, 'streakLabel')}</Text>
           </View>
         </View>
@@ -1020,6 +1175,49 @@ export default function App() {
       {/* ABA 1: DIÁRIO (FEED) */}
       {currentTab === 'feed' && (
         <View style={styles.tabContent}>
+          {!hasRegisteredToday && streak.currentStreak > 0 && (
+            <View
+              style={{
+                marginHorizontal: 18,
+                marginBottom: 12,
+                backgroundColor: PALETTE.surfaceElevated,
+                borderRadius: 12,
+                borderLeftWidth: 4,
+                borderLeftColor: PALETTE.primary,
+                paddingVertical: 12,
+                paddingHorizontal: 14,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: PALETTE.cream, fontSize: 13, fontWeight: '700' }}>
+                  {t(appLanguage, 'streakAtRisk')}
+                </Text>
+                <Text style={{ color: PALETTE.textMuted, fontSize: 11, marginTop: 2 }} numberOfLines={1}>
+                  {appLanguage === 'en'
+                    ? `${streak.currentStreak}d streak active`
+                    : `${streak.currentStreak} dias seguidos ativos`}
+                </Text>
+              </View>
+              <TouchableOpacity
+                activeOpacity={0.85}
+                style={{
+                  backgroundColor: PALETTE.primary,
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                  borderRadius: 8,
+                }}
+                onPress={handleOpenNewRecord}
+              >
+                <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>
+                  {appLanguage === 'en' ? 'Log now' : 'Registrar agora'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
           {/* BARRA DE PESQUISA */}
           <View style={styles.searchContainer}>
             <Ionicons name="search" size={16} color={PALETTE.textMuted} />
@@ -1038,17 +1236,44 @@ export default function App() {
           </View>
 
           {streak.currentStreak === 0 && streak.totalDays > 0 && !hasRegisteredToday && (
-            <View style={[styles.catalogSection, { marginHorizontal: 18, marginBottom: 12, padding: 12 }]}>
-              <TouchableOpacity onPress={handleOpenNewRecord}>
-                <Text style={[styles.catalogTitle, { fontSize: 14 }]}>
-                  {t(appLanguage, 'restartStreakTitle')}
-                </Text>
-                <Text style={styles.catalogDesc}>
-                  {appLanguage === 'en'
-                    ? `Your ${streak.totalDays} entries and ${streak.bestStreak}d record are safe. Pick today's song?`
-                    : `Seus ${streak.totalDays} registros e seu recorde de ${streak.bestStreak}d continuam salvos. Que tal escolher a música de hoje?`}
-                </Text>
-              </TouchableOpacity>
+            <View
+              style={{
+                marginHorizontal: 18,
+                marginBottom: 12,
+                backgroundColor: PALETTE.surfaceElevated,
+                borderRadius: 12,
+                borderLeftWidth: 4,
+                borderLeftColor: PALETTE.primary,
+                paddingVertical: 12,
+                paddingHorizontal: 14,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: PALETTE.cream, fontSize: 13, fontWeight: '700' }}>
+                    {t(appLanguage, 'restartStreakTitle')}
+                  </Text>
+                  <Text style={{ color: PALETTE.textMuted, fontSize: 11, marginTop: 2 }} numberOfLines={1}>
+                    {appLanguage === 'en'
+                      ? `${streak.totalDays} entries • ${streak.bestStreak}d record`
+                      : `${streak.totalDays} registros • recorde ${streak.bestStreak}d`}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  style={{
+                    backgroundColor: PALETTE.primary,
+                    paddingHorizontal: 12,
+                    paddingVertical: 7,
+                    borderRadius: 8,
+                  }}
+                  onPress={handleOpenNewRecord}
+                >
+                  <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>
+                    {appLanguage === 'en' ? 'Log now' : 'Registrar agora'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
               {canUseFreeze && currentUser?.id && (
                 <TouchableOpacity
                   style={[styles.catalogAddButton, { marginTop: 10, borderColor: PALETTE.primary }]}
@@ -1088,8 +1313,8 @@ export default function App() {
 
           {/* FILTRO DE GÊNEROS */}
           {availableGenres.length > 0 && (
-            <View style={styles.genresRow}>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.genresContent}>
+            <View style={[styles.genresRow, { marginHorizontal: 18, overflow: 'hidden' }]}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.genresContent, { paddingHorizontal: 0, paddingRight: 4 }]}>
                 <TouchableOpacity
                   style={[styles.genreChip, selectedGenres.length === 0 && styles.genreChipSelected]}
                   onPress={() => setSelectedGenres([])}
@@ -1144,12 +1369,64 @@ export default function App() {
                 )}
               </View>
             }
-            renderItem={({ item }) => (
-              <View style={styles.feedEntry}>
-                <Image
-                  source={{ uri: item.musica?.capa_url || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80' }}
-                  style={styles.coverThumbnail}
-                />
+            renderItem={({ item }) => {
+              const previewUrl = (item.musica as any)?.preview_url as string | undefined;
+              const isPlayingThis = Boolean(previewUrl && playingPreviewUrl === previewUrl);
+              return (
+              <View style={[styles.feedEntry, isPlayingThis && { borderColor: PALETTE.primary }]}>
+                <View style={{ position: 'relative', width: 98, minHeight: 122, backgroundColor: PALETTE.surfaceElevated }}>
+                  <Image
+                    source={{ uri: item.musica?.capa_url || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80' }}
+                    style={styles.coverThumbnail}
+                  />
+                  {item.musica && (
+                    <TouchableOpacity
+                      style={[
+                        styles.previewPlayBtn,
+                        {
+                          position: 'absolute',
+                          right: 6,
+                          bottom: 6,
+                          marginRight: 0,
+                          width: 28,
+                          height: 28,
+                          borderRadius: 14,
+                          backgroundColor: isPlayingThis ? PALETTE.primary : 'rgba(18, 16, 22, 0.85)',
+                        },
+                      ]}
+                      onPress={async () => {
+                        if (previewUrl) {
+                          handleTogglePreview(previewUrl);
+                          return;
+                        }
+                        try {
+                          const results = await searchPublicMusics(`${item.musica?.titulo || ''} ${item.musica?.artista || ''}`);
+                          const match = results.find(r => r.preview_url);
+                          if (match?.preview_url) {
+                            (item.musica as any).preview_url = match.preview_url;
+                            handleTogglePreview(match.preview_url);
+                          } else {
+                            showFeedback(
+                              appLanguage === 'en' ? 'Preview unavailable' : 'Prévia indisponível',
+                              appLanguage === 'en' ? 'No audio preview found for this track.' : 'Nenhuma prévia de áudio encontrada para esta faixa.'
+                            );
+                          }
+                        } catch {
+                          showFeedback(
+                            appLanguage === 'en' ? 'Preview unavailable' : 'Prévia indisponível',
+                            appLanguage === 'en' ? 'Could not load audio preview.' : 'Não foi possível carregar a prévia.'
+                          );
+                        }
+                      }}
+                    >
+                      <Ionicons
+                        name={isPlayingThis ? 'stop' : 'play'}
+                        size={13}
+                        color={PALETTE.cream}
+                      />
+                    </TouchableOpacity>
+                  )}
+                </View>
 
                 <View style={styles.entryDetails}>
                   <View style={styles.entryHeader}>
@@ -1167,9 +1444,14 @@ export default function App() {
                   <Text style={styles.trackTitle} numberOfLines={1}>
                     {item.musica?.titulo || 'Música sem título'}
                   </Text>
-                  <Text style={styles.trackArtist} numberOfLines={1}>
-                    {item.musica?.artista} {item.musica?.genero ? `— ${item.musica.genero}` : ''}
-                  </Text>
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    onPress={() => item.musica?.artista && handleOpenArtistProfile(item.musica.artista)}
+                  >
+                    <Text style={[styles.trackArtist, { textDecorationLine: 'underline' }]} numberOfLines={1}>
+                      {item.musica?.artista} {item.musica?.genero ? `— ${item.musica.genero}` : ''}
+                    </Text>
+                  </TouchableOpacity>
 
                   {item.comentario ? (
                     <Text style={styles.entryComment} numberOfLines={3}>
@@ -1222,7 +1504,8 @@ export default function App() {
                   </View>
                 </View>
               </View>
-            )}
+              );
+            }}
           />
         </View>
       )}
@@ -1327,22 +1610,96 @@ export default function App() {
                 </TouchableOpacity>
               </View>
             }
-            renderItem={({ item }) => (
+            renderItem={({ item }) => {
+              const previewUrl = (item.musica as any)?.preview_url as string | undefined;
+              const isPlayingThis = Boolean(previewUrl && playingPreviewUrl === previewUrl);
+              const spinRotate = vinylSpinAnim.interpolate({
+                inputRange: [0, 1],
+                outputRange: ['0deg', '360deg'],
+              });
+              return (
               <TouchableOpacity
-                style={styles.muralTile}
+                style={[styles.muralTile, isPlayingThis && { borderColor: PALETTE.primary, alignItems: 'center', justifyContent: 'center' }]}
                 onPress={() => handleOpenEditRecord(item)}
                 activeOpacity={0.8}
               >
-                <Image
+                <Animated.Image
                   source={{ uri: item.musica?.capa_url || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80' }}
-                  style={styles.muralImage}
+                  style={[
+                    styles.muralImage,
+                    isPlayingThis && {
+                      width: '86%',
+                      height: '86%',
+                      borderRadius: 999,
+                      transform: [{ rotate: spinRotate }],
+                    },
+                  ]}
                 />
+                {isPlayingThis && (
+                  <View
+                    style={{
+                      position: 'absolute',
+                      width: 16,
+                      height: 16,
+                      borderRadius: 8,
+                      backgroundColor: PALETTE.bg,
+                      borderWidth: 2,
+                      borderColor: PALETTE.primary,
+                    }}
+                  />
+                )}
+                {item.musica && (
+                  <TouchableOpacity
+                    style={{
+                      position: 'absolute',
+                      top: 6,
+                      right: 6,
+                      width: 24,
+                      height: 24,
+                      borderRadius: 12,
+                      backgroundColor: isPlayingThis ? PALETTE.primary : 'rgba(18, 16, 22, 0.85)',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                    onPress={async () => {
+                      if (previewUrl) {
+                        handleTogglePreview(previewUrl);
+                        return;
+                      }
+                      try {
+                        const results = await searchPublicMusics(`${item.musica?.titulo || ''} ${item.musica?.artista || ''}`);
+                        const match = results.find(r => r.preview_url);
+                        if (match?.preview_url) {
+                          (item.musica as any).preview_url = match.preview_url;
+                          handleTogglePreview(match.preview_url);
+                        } else {
+                          showFeedback(
+                            appLanguage === 'en' ? 'Preview unavailable' : 'Prévia indisponível',
+                            appLanguage === 'en' ? 'No audio preview found for this track.' : 'Nenhuma prévia de áudio encontrada para esta faixa.'
+                          );
+                        }
+                      } catch {
+                        showFeedback(
+                          appLanguage === 'en' ? 'Preview unavailable' : 'Prévia indisponível',
+                          appLanguage === 'en' ? 'Could not load audio preview.' : 'Não foi possível carregar a prévia.'
+                        );
+                      }
+                    }}
+                  >
+                    <Ionicons
+                      name={isPlayingThis ? 'stop' : 'play'}
+                      size={11}
+                      color={PALETTE.cream}
+                    />
+                  </TouchableOpacity>
+                )}
                 <View style={styles.muralMeta}>
                   <Text style={styles.muralDateText}>{formatShortDatePt(item.data)}</Text>
                   <Ionicons name={MOOD_ICONS[item.humor] || 'ellipse-outline'} size={10} color="#fff" />
                 </View>
               </TouchableOpacity>
-            )}
+              );
+            }}
           />
           )}
         </View>
@@ -1365,72 +1722,267 @@ export default function App() {
             </View>
           </View>
 
-          {loadingForYou ? (
-            <ActivityIndicator size="large" color={PALETTE.primary} style={{ marginTop: 40 }} />
-          ) : (
+          <View style={[styles.authTabRow, { marginHorizontal: 18, marginBottom: 12 }]}>
+            <TouchableOpacity
+              style={[styles.authTabBtn, forYouSubTab === 'music' && styles.authTabBtnActive]}
+              onPress={() => setForYouSubTab('music')}
+            >
+              <Text style={[styles.authTabText, forYouSubTab === 'music' && styles.authTabTextActive]}>
+                {appLanguage === 'en' ? 'Music' : 'Músicas'}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.authTabBtn, forYouSubTab === 'news' && styles.authTabBtnActive]}
+              onPress={() => setForYouSubTab('news')}
+            >
+              <Text style={[styles.authTabText, forYouSubTab === 'news' && styles.authTabTextActive]}>
+                {appLanguage === 'en' ? 'News' : 'Notícias'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {forYouSubTab === 'news' ? (
             <FlatList
-              data={forYouTracks}
-              keyExtractor={(item, idx) => `${item.titulo}_${idx}`}
-              contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 90 }}
-              ListEmptyComponent={
-                <View style={styles.emptyFeed}>
-                  <Ionicons name="sparkles-outline" size={32} color={PALETTE.textMuted} />
-                  <Text style={styles.emptyTitle}>
-                    {records.length === 0 ? 'Registre sua primeira música' : 'Nenhuma sugestão no momento'}
-                  </Text>
-                  <Text style={styles.emptyDesc}>
-                    {records.length === 0
-                      ? 'Assim que você registrar e avaliar faixas, mostraremos recomendações alinhadas ao seu gosto.'
-                      : 'Toque no botão de atualizar acima para buscar novas faixas.'}
-                  </Text>
-                </View>
+              data={
+                musicNews.length > 0
+                  ? musicNews
+                  : [
+                      {
+                        id: 'news-fallback-1',
+                        source: 'BILLBOARD',
+                        title: appLanguage === 'en' ? 'Albums & tracks shaping the week' : 'Álbuns e faixas que estão dominando a semana',
+                        url: 'https://www.billboard.com/charts/hot-100/',
+                        image: forYouTracks[0]?.capa_url || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80',
+                      },
+                      {
+                        id: 'news-fallback-2',
+                        source: 'PITCHFORK',
+                        title: appLanguage === 'en' ? 'Latest album reviews & music news' : 'Últimas resenhas de álbuns e notícias da música',
+                        url: 'https://pitchfork.com/news/',
+                        image: forYouTracks[1]?.capa_url || 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=600&auto=format&fit=crop&q=80',
+                      },
+                      {
+                        id: 'news-fallback-3',
+                        source: 'ROLLING STONE',
+                        title: appLanguage === 'en' ? 'Trending artists & live releases' : 'Artistas em alta e lançamentos ao vivo',
+                        url: 'https://www.rollingstone.com/music/',
+                        image: forYouTracks[2]?.capa_url || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop&q=80',
+                      },
+                    ]
               }
-              renderItem={({ item }) => (
-                <View style={[styles.apiResultRow, { paddingVertical: 10 }]}>
-                  {item.preview_url && (
-                    <TouchableOpacity
-                      style={styles.previewPlayBtn}
-                      onPress={() => handleTogglePreview(item.preview_url)}
-                    >
-                      <Ionicons
-                        name={playingPreviewUrl === item.preview_url ? 'stop' : 'play'}
-                        size={14}
-                        color={PALETTE.cream}
-                      />
-                    </TouchableOpacity>
-                  )}
-                  <TouchableOpacity
-                    style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
-                    onPress={() => {
-                      stopAudioPreview();
-                      handleSelectApiMusic(item);
-                    }}
-                  >
-                    <Image source={{ uri: item.capa_url }} style={styles.apiResultThumb} />
-                    <View style={{ flex: 1, paddingRight: 8 }}>
-                      <Text style={styles.apiResultSong} numberOfLines={1}>{item.titulo}</Text>
-                      <Text style={styles.apiResultMeta} numberOfLines={1}>
-                        {item.artista} • {item.genero}
-                      </Text>
-                    </View>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={{ paddingHorizontal: 6, paddingVertical: 4 }}
-                    onPress={() => handleOpenStreaming(item.titulo, item.artista)}
-                  >
-                    <Ionicons name="open-outline" size={16} color={PALETTE.textSecondary} />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => {
-                      stopAudioPreview();
-                      handleSelectApiMusic(item);
-                    }}
-                  >
-                    <Text style={styles.apiSelectBadge}>{t(appLanguage, 'register')}</Text>
-                  </TouchableOpacity>
-                </View>
+              keyExtractor={item => item.id}
+              contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 100, gap: 12 }}
+              renderItem={({ item: news }) => (
+                <TouchableOpacity
+                  activeOpacity={news.url ? 0.85 : 1}
+                  onPress={() => news.url && Linking.openURL(news.url).catch(() => {})}
+                  style={{
+                    backgroundColor: PALETTE.surface,
+                    borderRadius: 16,
+                    overflow: 'hidden',
+                    borderWidth: 1,
+                    borderColor: PALETTE.borderSubtle,
+                  }}
+                >
+                  <Image
+                    source={{ uri: news.image }}
+                    style={{ width: '100%', height: 150, backgroundColor: PALETTE.surfaceElevated }}
+                  />
+                  <View style={{ padding: 14 }}>
+                    <Text style={{ color: PALETTE.primary, fontSize: 10, fontWeight: '800', letterSpacing: 0.8, marginBottom: 4 }}>
+                      {news.source.toUpperCase()}
+                    </Text>
+                    <Text style={{ color: PALETTE.cream, fontSize: 15, fontWeight: '700', marginBottom: 4 }} numberOfLines={2}>
+                      {news.title}
+                    </Text>
+                    <Text style={{ color: PALETTE.textMuted, fontSize: 12 }}>
+                      {appLanguage === 'en' ? 'Tap to read full music news' : 'Toque para ler a notícia completa'}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
               )}
             />
+          ) : loadingForYou ? (
+            <ActivityIndicator size="large" color={PALETTE.primary} style={{ marginTop: 40 }} />
+          ) : forYouTracks.length === 0 ? (
+            <View style={styles.emptyFeed}>
+              <Ionicons name="sparkles-outline" size={32} color={PALETTE.textMuted} />
+              <Text style={styles.emptyTitle}>
+                {records.length === 0
+                  ? appLanguage === 'en' ? 'Log your first song' : 'Registre sua primeira música'
+                  : appLanguage === 'en' ? 'No suggestions right now' : 'Nenhuma sugestão no momento'}
+              </Text>
+              <Text style={styles.emptyDesc}>
+                {records.length === 0
+                  ? appLanguage === 'en'
+                    ? 'Once you log and rate tracks, we will show recommendations tailored to your taste.'
+                    : 'Assim que você registrar e avaliar faixas, mostraremos recomendações alinhadas ao seu gosto.'
+                  : appLanguage === 'en'
+                    ? 'Tap the refresh button above to fetch new tracks.'
+                    : 'Toque no botão de atualizar acima para buscar novas faixas.'}
+              </Text>
+            </View>
+          ) : (
+            <ScrollView contentContainerStyle={{ paddingBottom: 100 }}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ paddingHorizontal: 18, gap: 8, marginBottom: 16 }}
+              >
+                {['ALL', ...Array.from(new Set(forYouTracks.map(t => t.genero?.trim()).filter(Boolean)))].map(g => {
+                  const active = forYouGenreFilter === g;
+                  return (
+                    <TouchableOpacity
+                      key={g}
+                      style={[styles.genreChip, active && styles.genreChipSelected]}
+                      onPress={() => setForYouGenreFilter(g)}
+                    >
+                      <Text style={[styles.genreChipText, active && styles.genreChipTextSelected]}>
+                        {g === 'ALL' ? (appLanguage === 'en' ? 'All' : 'Todos') : g}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
+              {Object.entries(
+                forYouTracks
+                  .filter(t => forYouGenreFilter === 'ALL' || (t.genero?.trim() || '') === forYouGenreFilter)
+                  .reduce<Record<string, typeof forYouTracks>>((acc, track) => {
+                    const key = track.genero?.trim() || (appLanguage === 'en' ? 'Recommended' : 'Recomendadas');
+                    if (!acc[key]) acc[key] = [];
+                    acc[key].push(track);
+                    return acc;
+                  }, {})
+              ).map(([genreName, tracks]) => (
+                <View key={genreName} style={{ marginBottom: 22 }}>
+                  <Text
+                    style={{
+                      color: PALETTE.cream,
+                      fontSize: 16,
+                      fontWeight: '700',
+                      paddingHorizontal: 18,
+                      marginBottom: 10,
+                    }}
+                  >
+                    {genreName}
+                  </Text>
+                  <FlatList
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    data={tracks}
+                    keyExtractor={(item, idx) => `${genreName}_${item.titulo}_${idx}`}
+                    contentContainerStyle={{ paddingHorizontal: 18, gap: 12 }}
+                    renderItem={({ item }) => {
+                      const isPlayingThis = Boolean(item.preview_url && playingPreviewUrl === item.preview_url);
+                      const spinRotate = vinylSpinAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: ['0deg', '360deg'],
+                      });
+                      return (
+                      <TouchableOpacity
+                        style={{
+                          width: 146,
+                          backgroundColor: PALETTE.surface,
+                          borderRadius: 16,
+                          padding: 10,
+                          borderWidth: 1,
+                          borderColor: isPlayingThis ? PALETTE.primary : PALETTE.borderSubtle,
+                        }}
+                        onPress={() => {
+                          stopAudioPreview();
+                          handleSelectApiMusic(item);
+                        }}
+                      >
+                        <View style={{ position: 'relative', marginBottom: 8, alignItems: 'center', justifyContent: 'center' }}>
+                          <Animated.Image
+                            source={{ uri: item.capa_url }}
+                            style={{
+                              width: '100%',
+                              height: 126,
+                              borderRadius: isPlayingThis ? 63 : 12,
+                              backgroundColor: PALETTE.surfaceElevated,
+                              transform: isPlayingThis ? [{ rotate: spinRotate }] : [],
+                            }}
+                          />
+                          {isPlayingThis && (
+                            <View
+                              style={{
+                                position: 'absolute',
+                                width: 22,
+                                height: 22,
+                                borderRadius: 11,
+                                backgroundColor: PALETTE.bg,
+                                borderWidth: 2,
+                                borderColor: PALETTE.primary,
+                              }}
+                            />
+                          )}
+                          {isPlayingThis && (
+                            <View
+                              style={{
+                                position: 'absolute',
+                                left: 6,
+                                bottom: 6,
+                                flexDirection: 'row',
+                                alignItems: 'flex-end',
+                                gap: 3,
+                                backgroundColor: 'rgba(18, 16, 22, 0.85)',
+                                paddingHorizontal: 6,
+                                paddingVertical: 5,
+                                borderRadius: 8,
+                                height: 24,
+                              }}
+                            >
+                              {eqAnims.map((anim, i) => (
+                                <Animated.View
+                                  key={i}
+                                  style={{
+                                    width: 3,
+                                    height: 14,
+                                    borderRadius: 2,
+                                    backgroundColor: PALETTE.primary,
+                                    transform: [{ scaleY: anim }],
+                                  }}
+                                />
+                              ))}
+                            </View>
+                          )}
+                          {item.preview_url && (
+                            <TouchableOpacity
+                              style={[
+                                styles.previewPlayBtn,
+                                {
+                                  position: 'absolute',
+                                  right: 6,
+                                  bottom: 6,
+                                  marginRight: 0,
+                                  backgroundColor: isPlayingThis ? PALETTE.primary : 'rgba(18, 16, 22, 0.85)',
+                                },
+                              ]}
+                              onPress={() => handleTogglePreview(item.preview_url)}
+                            >
+                              <Ionicons
+                                name={isPlayingThis ? 'stop' : 'play'}
+                                size={14}
+                                color={PALETTE.cream}
+                              />
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                        <Text style={[styles.apiResultSong, { fontSize: 13 }]} numberOfLines={1}>
+                          {item.titulo}
+                        </Text>
+                        <Text style={[styles.apiResultMeta, { fontSize: 11 }]} numberOfLines={1}>
+                          {item.artista}
+                        </Text>
+                      </TouchableOpacity>
+                      );
+                    }}
+                  />
+                </View>
+              ))}
+            </ScrollView>
           )}
         </View>
       )}
@@ -1542,20 +2094,6 @@ export default function App() {
                 {isSearchingUsers && <ActivityIndicator size="small" color={PALETTE.primary} />}
               </View>
 
-              {!hasRegisteredToday && streak.currentStreak > 0 && (
-                <TouchableOpacity
-                  style={[styles.catalogSection, { marginHorizontal: 18, marginBottom: 12, borderColor: PALETTE.primary }]}
-                  onPress={handleOpenNewRecord}
-                >
-                  <Text style={[styles.catalogTitle, { color: PALETTE.primary }]}>
-                    Seu streak está em risco
-                  </Text>
-                  <Text style={styles.catalogDesc}>
-                    Você tem {streak.currentStreak} dias seguidos. Toque aqui para registrar a música de hoje.
-                  </Text>
-                </TouchableOpacity>
-              )}
-
               <FlatList
                 data={userSearchResults}
                 keyExtractor={item => item.id}
@@ -1601,7 +2139,22 @@ export default function App() {
       {currentTab === 'profile' && (
         <ScrollView style={styles.tabContent} contentContainerStyle={styles.profileContainer}>
           <View style={styles.profileIdentity}>
-            <TouchableOpacity style={styles.profileAvatar} onPress={handlePickAvatar} activeOpacity={0.8}>
+            <TouchableOpacity
+              style={[
+                styles.profileAvatar,
+                {
+                  borderWidth: 2,
+                  borderColor: PALETTE.primary,
+                  shadowColor: PALETTE.primary,
+                  shadowOffset: { width: 0, height: 0 },
+                  shadowOpacity: 0.55,
+                  shadowRadius: 12,
+                  elevation: 8,
+                },
+              ]}
+              onPress={handlePickAvatar}
+              activeOpacity={0.8}
+            >
               {currentUser?.avatar_url ? (
                 <Image
                   source={{ uri: currentUser.avatar_url }}
@@ -1678,6 +2231,45 @@ export default function App() {
             >
               <Text style={styles.catalogAddButtonText}>{followersIds.length} {t(appLanguage, 'followers')}</Text>
             </TouchableOpacity>
+          </View>
+
+          <View style={[styles.insightsSection, { marginBottom: 14 }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <Text style={styles.catalogTitle}>
+                {appLanguage === 'en' ? 'Highlights' : 'Destaques'} ({highlightMusicIds.length}/3)
+              </Text>
+              <TouchableOpacity onPress={() => setHighlightsModalVisible(true)}>
+                <Text style={styles.apiSelectBadge}>
+                  {appLanguage === 'en' ? 'Choose' : 'Escolher'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+            {highlightMusicIds.length === 0 ? (
+              <TouchableOpacity onPress={() => setHighlightsModalVisible(true)}>
+                <Text style={styles.catalogDesc}>
+                  {appLanguage === 'en'
+                    ? 'Tap Choose to feature up to 3 songs you have logged.'
+                    : 'Toque em Escolher para destacar até 3 músicas que você já registrou.'}
+                </Text>
+              </TouchableOpacity>
+            ) : (
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                {highlightMusicIds.map(mId => {
+                  const m = records.find(r => r.musica?.id === mId)?.musica || musics.find(x => x.id === mId);
+                  if (!m) return null;
+                  return (
+                    <View key={m.id} style={{ flex: 1, alignItems: 'center' }}>
+                      <Image
+                        source={{ uri: m.capa_url }}
+                        style={{ width: '100%', aspectRatio: 1, borderRadius: 10, marginBottom: 6 }}
+                      />
+                      <Text style={styles.apiResultSong} numberOfLines={1}>{m.titulo}</Text>
+                      <Text style={styles.apiResultMeta} numberOfLines={1}>{m.artista}</Text>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
           </View>
 
           <View style={[styles.authTabRow, { marginBottom: 16 }]}>
@@ -2016,42 +2608,30 @@ export default function App() {
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 20 }}>
-              <Text style={styles.fieldLabel}>Data do Registro (AAAA-MM-DD)</Text>
-              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
-                {[
-                  { label: appLanguage === 'en' ? 'Today' : 'Hoje', value: todayStr },
-                  {
-                    label: appLanguage === 'en' ? 'Yesterday' : 'Ontem',
-                    value: getLocalDateString(new Date(Date.now() - 86400000)),
-                  },
-                ].map(opt => (
-                  <TouchableOpacity
-                    key={opt.label}
-                    style={[
-                      styles.genreChip,
-                      selectedDate === opt.value && styles.genreChipSelected,
-                      { flex: 1, alignItems: 'center' },
-                    ]}
-                    onPress={() => setSelectedDate(opt.value)}
-                  >
-                    <Text
-                      style={[
-                        styles.genreChipText,
-                        selectedDate === opt.value && styles.genreChipTextSelected,
-                      ]}
-                    >
-                      {opt.label}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  backgroundColor: PALETTE.surfaceElevated,
+                  borderRadius: 12,
+                  paddingHorizontal: 14,
+                  paddingVertical: 11,
+                  marginBottom: 14,
+                  borderWidth: 1,
+                  borderColor: PALETTE.borderSubtle,
+                }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Ionicons name="calendar-outline" size={16} color={PALETTE.primary} />
+                  <Text style={{ color: PALETTE.textSecondary, fontSize: 13, fontWeight: '600' }}>
+                    {appLanguage === 'en' ? 'Entry date' : 'Data do registro'}
+                  </Text>
+                </View>
+                <Text style={{ color: PALETTE.cream, fontSize: 13, fontWeight: '700' }}>
+                  {selectedDate.split('-').reverse().join('/')}
+                </Text>
               </View>
-              <TextInput
-                style={styles.inputField}
-                value={selectedDate}
-                onChangeText={setSelectedDate}
-                placeholder="AAAA-MM-DD"
-                placeholderTextColor={PALETTE.textMuted}
-              />
 
               <View style={styles.fieldLabelRow}>
                 <Text style={styles.fieldLabel}>Faixa Escolhida</Text>
@@ -2193,7 +2773,7 @@ export default function App() {
         >
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalHeading}>Buscar Música Online (API)</Text>
+              <Text style={styles.modalHeading}>{appLanguage === 'en' ? 'Search Song' : 'Buscar Música'}</Text>
               <TouchableOpacity onPress={() => setMusicModalVisible(false)}>
                 <Ionicons name="close" size={20} color={PALETTE.textSecondary} />
               </TouchableOpacity>
@@ -3120,6 +3700,218 @@ export default function App() {
         </View>
       </Modal>
 
+      {/* TELA DE PERFIL DO CANTOR / ARTISTA */}
+      <Modal visible={artistModalVisible} animationType="slide" transparent={false}>
+        <View style={[styles.container, { paddingTop: 16 }]}>
+          <View style={[styles.modalHeader, { paddingHorizontal: 18, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: PALETTE.borderSubtle }]}>
+            <TouchableOpacity
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+              onPress={() => {
+                stopAudioPreview();
+                setArtistModalVisible(false);
+              }}
+            >
+              <Ionicons name="arrow-back" size={22} color={PALETTE.cream} />
+              <Text style={{ color: PALETTE.cream, fontSize: 16, fontWeight: '700' }}>
+                {appLanguage === 'en' ? 'Artist Profile' : 'Perfil do Artista'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {loadingArtist ? (
+            <ActivityIndicator size="large" color={PALETTE.primary} style={{ marginVertical: 60 }} />
+          ) : (
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 18, paddingBottom: 40 }}>
+              <View
+                style={{
+                  alignItems: 'center',
+                  backgroundColor: PALETTE.surface,
+                  borderRadius: 20,
+                  padding: 20,
+                  marginBottom: 20,
+                  borderWidth: 1,
+                  borderColor: PALETTE.borderSubtle,
+                }}
+              >
+                {(artistBio?.thumbnail || artistTracks[0]?.capa_url) ? (
+                  <Image
+                    source={{ uri: artistBio?.thumbnail || artistTracks[0]?.capa_url }}
+                    style={{
+                      width: 104,
+                      height: 104,
+                      borderRadius: 52,
+                      backgroundColor: PALETTE.surfaceElevated,
+                      borderWidth: 2.5,
+                      borderColor: PALETTE.primary,
+                      marginBottom: 12,
+                    }}
+                  />
+                ) : (
+                  <View
+                    style={{
+                      width: 104,
+                      height: 104,
+                      borderRadius: 52,
+                      backgroundColor: PALETTE.surfaceElevated,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      marginBottom: 12,
+                    }}
+                  >
+                    <Ionicons name="person" size={38} color={PALETTE.primary} />
+                  </View>
+                )}
+                <Text style={{ color: PALETTE.cream, fontSize: 22, fontWeight: '800', textAlign: 'center' }}>
+                  {selectedArtistName}
+                </Text>
+                {artistBio?.description ? (
+                  <Text style={{ color: PALETTE.primary, fontSize: 12, fontWeight: '600', marginTop: 4, textAlign: 'center' }}>
+                    {artistBio.description}
+                  </Text>
+                ) : null}
+                <Text style={{ color: PALETTE.textMuted, fontSize: 13, marginTop: 4, textAlign: 'center' }}>
+                  {artistTracks[0]?.genero ? `${artistTracks[0].genero} • ` : ''}
+                  {records.filter(r => r.musica?.artista?.toLowerCase() === selectedArtistName.toLowerCase()).length}{' '}
+                  {appLanguage === 'en' ? 'logged in your diary' : 'registros no seu diário'}
+                </Text>
+              </View>
+
+              {artistBio?.extract ? (
+                <View
+                  style={{
+                    backgroundColor: PALETTE.surface,
+                    borderRadius: 16,
+                    padding: 16,
+                    marginBottom: 20,
+                    borderWidth: 1,
+                    borderColor: PALETTE.borderSubtle,
+                  }}
+                >
+                  <Text style={[styles.fieldLabel, { marginBottom: 6 }]}>
+                    {appLanguage === 'en' ? 'About the Artist' : 'Sobre o Artista'}
+                  </Text>
+                  <Text style={{ color: PALETTE.textSecondary, fontSize: 13, lineHeight: 19 }}>
+                    {artistBio.extract}
+                  </Text>
+                </View>
+              ) : null}
+
+              <Text style={[styles.fieldLabel, { marginBottom: 12, fontSize: 14 }]}>
+                {appLanguage === 'en' ? 'Releases & Popular Tracks' : 'Lançamentos & Faixas Populares'}
+              </Text>
+
+              {artistTracks.length === 0 ? (
+                <Text style={styles.emptyDesc}>
+                  {appLanguage === 'en' ? 'No tracks found for this artist.' : 'Nenhuma faixa encontrada para este artista.'}
+                </Text>
+              ) : (
+                artistTracks.map((track, idx) => {
+                  const isPlayingThis = Boolean(track.preview_url && playingPreviewUrl === track.preview_url);
+                  return (
+                    <View key={`${track.titulo}_${idx}`} style={styles.apiResultRow}>
+                      {track.preview_url && (
+                        <TouchableOpacity
+                          style={[styles.previewPlayBtn, isPlayingThis && { backgroundColor: PALETTE.primary }]}
+                          onPress={() => handleTogglePreview(track.preview_url)}
+                        >
+                          <Ionicons name={isPlayingThis ? 'stop' : 'play'} size={14} color={PALETTE.cream} />
+                        </TouchableOpacity>
+                      )}
+                      <Image source={{ uri: track.capa_url }} style={styles.apiResultThumb} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.apiResultSong} numberOfLines={1}>{track.titulo}</Text>
+                        <Text style={styles.apiResultMeta} numberOfLines={1}>
+                          {track.genero || selectedArtistName}
+                        </Text>
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </ScrollView>
+          )}
+        </View>
+      </Modal>
+
+      {/* MODAL DE DESTAQUES DO PERFIL (ATÉ 3 MÚSICAS) */}
+      <Modal visible={highlightsModalVisible} animationType="slide" transparent>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>
+                {appLanguage === 'en' ? 'Profile Highlights (max 3)' : 'Destaques do Perfil (máx. 3)'}
+              </Text>
+              <TouchableOpacity onPress={() => setHighlightsModalVisible(false)} style={styles.modalCloseBtn}>
+                <Ionicons name="close" size={20} color={PALETTE.textSecondary} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={styles.modalBody}>
+              {(() => {
+                const uniqueRegisteredMusics = Array.from(
+                  new Map(
+                    records
+                      .filter(r => r.musica)
+                      .map(r => [r.musica!.id, r.musica!])
+                  ).values()
+                );
+                if (uniqueRegisteredMusics.length === 0) {
+                  return (
+                    <Text style={[styles.catalogDesc, { marginVertical: 16 }]}>
+                      {appLanguage === 'en'
+                        ? 'Log at least one song in your diary to feature it here.'
+                        : 'Registre pelo menos uma música no seu diário para destacá-la aqui.'}
+                    </Text>
+                  );
+                }
+                return uniqueRegisteredMusics.map(m => {
+                  const isHighlighted = highlightMusicIds.includes(m.id);
+                  return (
+                    <TouchableOpacity
+                      key={m.id}
+                      style={[
+                        styles.apiResultRow,
+                        { paddingVertical: 10 },
+                        isHighlighted && { borderColor: PALETTE.primary, borderWidth: 1, borderRadius: 10, paddingHorizontal: 8 },
+                      ]}
+                      onPress={async () => {
+                        let next: string[];
+                        if (isHighlighted) {
+                          next = highlightMusicIds.filter(id => id !== m.id);
+                        } else {
+                          if (highlightMusicIds.length >= 3) {
+                            showFeedback(
+                              appLanguage === 'en' ? 'Limit reached' : 'Limite atingido',
+                              appLanguage === 'en' ? 'You can highlight up to 3 songs.' : 'Você pode destacar no máximo 3 músicas.'
+                            );
+                            return;
+                          }
+                          next = [...highlightMusicIds, m.id];
+                        }
+                        setHighlightMusicIds(next);
+                        if (currentUser?.id) {
+                          await SafeStorage.setItem(`@dailytrack_highlights_${currentUser.id}`, JSON.stringify(next));
+                        }
+                      }}
+                    >
+                      <Image source={{ uri: m.capa_url }} style={styles.apiResultThumb} />
+                      <View style={{ flex: 1, paddingRight: 8 }}>
+                        <Text style={styles.apiResultSong} numberOfLines={1}>{m.titulo}</Text>
+                        <Text style={styles.apiResultMeta} numberOfLines={1}>{m.artista}</Text>
+                      </View>
+                      <Ionicons
+                        name={isHighlighted ? 'star' : 'star-outline'}
+                        size={18}
+                        color={isHighlighted ? PALETTE.primary : PALETTE.textMuted}
+                      />
+                    </TouchableOpacity>
+                  );
+                });
+              })()}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
       {/* MODAL DE FEEDBACK ESTILIZADO */}
       <Modal visible={feedbackModal.visible} animationType="fade" transparent>
         <View style={styles.feedbackBackdrop}>
@@ -3138,7 +3930,7 @@ export default function App() {
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -3293,16 +4085,21 @@ const styles = StyleSheet.create({
   feedEntry: {
     flexDirection: 'row',
     backgroundColor: PALETTE.surface,
-    borderRadius: 8,
-    marginBottom: 12,
+    borderRadius: 18,
+    marginBottom: 16,
     borderWidth: 1,
-    borderColor: PALETTE.borderSubtle,
+    borderColor: 'rgba(255, 255, 255, 0.06)',
     overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    elevation: 6,
   },
   coverThumbnail: {
-    width: 95,
+    width: 98,
     height: '100%',
-    minHeight: 115,
+    minHeight: 122,
     backgroundColor: PALETTE.surfaceElevated,
   },
   entryDetails: {
@@ -3356,9 +4153,11 @@ const styles = StyleSheet.create({
   },
   entryActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     marginTop: 10,
-    gap: 16,
+    gap: 10,
+    rowGap: 6,
   },
   textAction: {
     flexDirection: 'row',
@@ -3393,8 +4192,8 @@ const styles = StyleSheet.create({
   muralTile: {
     flex: 1 / 3,
     aspectRatio: 1,
-    margin: 4,
-    borderRadius: 6,
+    margin: 5,
+    borderRadius: 12,
     overflow: 'hidden',
     backgroundColor: PALETTE.surface,
     position: 'relative',
@@ -3595,7 +4394,7 @@ const styles = StyleSheet.create({
   },
   floatingAction: {
     position: 'absolute',
-    bottom: 74,
+    bottom: 16,
     right: 20,
     flexDirection: 'row',
     alignItems: 'center',
@@ -3616,15 +4415,22 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   tabBar: {
-    minHeight: 62,
+    minHeight: 64,
     flexDirection: 'row',
-    backgroundColor: PALETTE.bg,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: PALETTE.border,
+    backgroundColor: PALETTE.surfaceElevated,
+    borderRadius: 28,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+    marginHorizontal: 14,
+    marginBottom: Platform.OS === 'android' ? 18 : 14,
     justifyContent: 'space-around',
     alignItems: 'center',
-    paddingTop: 6,
-    paddingBottom: Platform.OS === 'android' ? 28 : 10,
+    paddingVertical: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
+    elevation: 10,
   },
   tabBarItem: {
     alignItems: 'center',
@@ -3649,12 +4455,17 @@ const styles = StyleSheet.create({
   },
   modalCard: {
     backgroundColor: PALETTE.surface,
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
     borderWidth: 1,
-    borderColor: PALETTE.border,
-    padding: 20,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+    padding: 22,
     maxHeight: '88%',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -8 },
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
+    elevation: 16,
   },
   modalHeader: {
     flexDirection: 'row',
@@ -3922,13 +4733,17 @@ const styles = StyleSheet.create({
     aspectRatio: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 8,
+    borderRadius: 10,
     padding: 2,
   },
   calendarCellFilled: {
     backgroundColor: PALETTE.surfaceElevated,
     borderWidth: 1,
     borderColor: PALETTE.primary,
+    shadowColor: PALETTE.primary,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
   },
   calendarDayText: {
     color: PALETTE.textMuted,
@@ -3947,8 +4762,8 @@ const styles = StyleSheet.create({
   },
   insightsSection: {
     backgroundColor: PALETTE.surface,
-    borderRadius: 12,
-    padding: 16,
+    borderRadius: 16,
+    padding: 18,
     borderWidth: 1,
     borderColor: PALETTE.borderSubtle,
     marginBottom: 18,
@@ -4184,11 +4999,16 @@ const styles = StyleSheet.create({
   achievementCard: {
     width: '48%',
     backgroundColor: PALETTE.surfaceElevated,
-    borderRadius: 12,
-    padding: 12,
+    borderRadius: 16,
+    padding: 14,
     borderWidth: 1,
     borderColor: PALETTE.primary,
-    gap: 4,
+    gap: 5,
+    shadowColor: PALETTE.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.18,
+    shadowRadius: 8,
+    elevation: 4,
   },
   achievementCardLocked: {
     borderColor: PALETTE.border,
